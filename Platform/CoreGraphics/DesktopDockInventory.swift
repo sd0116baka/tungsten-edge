@@ -132,31 +132,58 @@ final class DesktopDockInventory: ObservableObject {
     }
 
     func activate(desktopID: Int, then action: @escaping @MainActor () -> Void = {}) {
-        guard activation == nil else { return }
-        let desktops = Self.desktops()
-        guard let target = desktops.first(where: { $0.id == desktopID }) else { return }
+        guard activation == nil,
+              let target = Self.desktops().first(where: { $0.id == desktopID }) else { return }
         if target.isCurrent { action(); return }
-        let displayDesktops = desktops.filter { $0.displayUUID == target.displayUUID }
-        guard let index = displayDesktops.firstIndex(of: target) else { return }
 
         activation = Task {
             defer { activation = nil }
+            if await switchUsingSwipe(to: target) {
+                refresh()
+                action()
+                return
+            }
+
+            // Keep the existing route for OS versions without the validated gesture,
+            // or when the pointer is on a different display from the target.
+            let displayDesktops = Self.desktops().filter { $0.displayUUID == target.displayUUID }
+            guard let index = displayDesktops.firstIndex(where: { $0.id == desktopID }) else { return }
             let selected = await Task.detached(priority: .userInitiated) {
                 MissionControlDesktopPicker.select(index: index, count: displayDesktops.count,
                                                    displayFrame: target.displayFrame)
             }.value
-            if selected {
-                for _ in 0..<60 {
-                    if Self.desktops().contains(where: { $0.id == desktopID && $0.isCurrent }) {
-                        refresh()
-                        action()
-                        return
-                    }
-                    try? await Task.sleep(nanoseconds: 50_000_000)
-                }
+            if selected, await waitForDesktop(desktopID, attempts: 60, interval: 50_000_000) {
+                refresh()
+                action()
+            } else {
+                NSSound.beep()
             }
-            NSSound.beep()
         }
+    }
+
+    private func switchUsingSwipe(to target: DockDesktop) async -> Bool {
+        let initialDesktops = Self.desktops().filter { $0.displayUUID == target.displayUUID }
+        for _ in initialDesktops.indices {
+            let desktops = Self.desktops().filter { $0.displayUUID == target.displayUUID }
+            guard let current = desktops.firstIndex(where: \.isCurrent),
+                  let destination = desktops.firstIndex(where: { $0.id == target.id }) else { return false }
+            if current == destination { return true }
+            let towardRight = current < destination
+            let next = desktops[current + (towardRight ? 1 : -1)]
+            // macOS routes a Spaces swipe to the display under the pointer.
+            guard let pointer = CGEvent(source: nil)?.location, target.displayFrame.contains(pointer),
+                  DesktopSwipe.post(towardRight: towardRight),
+                  await waitForDesktop(next.id, attempts: 25, interval: 20_000_000) else { return false }
+        }
+        return false
+    }
+
+    private func waitForDesktop(_ id: Int, attempts: Int, interval: UInt64) async -> Bool {
+        for _ in 0..<attempts {
+            if Self.desktops().contains(where: { $0.id == id && $0.isCurrent }) { return true }
+            try? await Task.sleep(nanoseconds: interval)
+        }
+        return Self.desktops().contains(where: { $0.id == id && $0.isCurrent })
     }
 
     func activate(window: DesktopDockWindow) {
