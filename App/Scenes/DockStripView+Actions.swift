@@ -131,6 +131,8 @@ extension DockStripView {
     }
 
     func tapWindow(_ item: StripItem) {
+        if item.isAppLevelFallback, let bundleID = item.bundleIdentifier,
+           activateDesktopWindow(bundleID: bundleID) { return }
         let snapshot = desktopInventory.snapshot
         if let desktop = snapshot.desktops.first(where: { $0.id == snapshot.desktopID(for: item.cgWindowID) }),
            !desktop.isCurrent {

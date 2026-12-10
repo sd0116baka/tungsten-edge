@@ -52,9 +52,13 @@ extension DockStripView {
         let showsFinderEntry = FinderTaskbarPolicy.showsAppLevelEntry(
             isKept: keptAppStore.contains(FinderTaskbarPolicy.bundleID)
         )
+        // AX can omit windows on another Space. A WindowServer window still replaces
+        // the app-level launcher, even while that window is outside the active Space.
+        let windowServerBundleIDs = Set(desktopSnapshot.windows.map(\.bundleID))
         let items = snapshotItems.filter { item in
             let bid = item.bundleIdentifier ?? ""
             if drawerStore.contains(bid) { return false }
+            if item.isAppLevelFallback && windowServerBundleIDs.contains(bid) { return false }
             if item.isAppLevelFallback, FinderTaskbarPolicy.isFinder(bid), !showsFinderEntry { return false }
             return true
         }
@@ -109,7 +113,7 @@ extension DockStripView {
             // kept 对访达只是上面那道可见性闸门。
             if FinderTaskbarPolicy.isFinder(bid) { continue }
             let appItems = snapshotByBundle[bid] ?? []
-            let hasRealWindow = appItems.contains { !$0.isAppLevelFallback }
+            let hasRealWindow = windowServerBundleIDs.contains(bid) || appItems.contains { !$0.isAppLevelFallback }
             if hasRealWindow { continue }  // Real windows render normally, no placeholder
             if !appItems.isEmpty {
                 // Source b: replace fallback .window with .keptApp (same id "app-\(bid)")

@@ -1386,6 +1386,7 @@ struct DockStripView: View {
                 .frame(maxWidth: 154 * dockScale)
                 .frame(height: 32 * dockScale)
                 .background(RoundedRectangle(cornerRadius: 8 * dockScale).fill(Color.primary.opacity(0.07)))
+                .contentShape(Rectangle())
                 .fixedSize()
             }
             .buttonStyle(.plain)
@@ -1505,7 +1506,9 @@ struct DockStripView: View {
             let isRunning = runningApplicationStore.isRunning(bid)
             let hasRealWindow = projection.hasRealWindow(bundleID: bid)
             let reopen: (() -> Void)? = isRunning && !hasRealWindow
-                ? { Self.reopenMainWindow(bundleID: bid) }
+                ? {
+                    if !activateDesktopWindow(bundleID: bid) { Self.reopenMainWindow(bundleID: bid) }
+                }
                 : nil
             LauncherChip(
                 bundleID: bid,
