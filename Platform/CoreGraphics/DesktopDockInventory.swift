@@ -66,9 +66,13 @@ final class DesktopDockInventory: ObservableObject {
         guard !desktops.isEmpty,
               let inventory = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
                 as? [[String: Any]] else { return }
-        let apps = Dictionary(uniqueKeysWithValues: NSWorkspace.shared.runningApplications.map {
-            ($0.processIdentifier, $0)
-        })
+        var apps: [pid_t: NSRunningApplication] = [:]
+        for app in NSWorkspace.shared.runningApplications {
+            let pid = app.processIdentifier
+            // LaunchServices can briefly publish duplicate or incomplete entries.
+            guard pid > 0, !app.isTerminated, apps[pid] == nil else { continue }
+            apps[pid] = app
+        }
         let desktopIDs = Set(desktops.map(\.id))
         var next = DesktopDockSnapshot(desktops: desktops)
         for info in inventory {
