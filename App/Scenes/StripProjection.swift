@@ -59,6 +59,7 @@ enum StripEntry: Identifiable, Hashable {
 struct DesktopStrip: Identifiable {
     let desktop: DockDesktop?
     let entries: [StripEntry]
+    let labelTitleByChipID: [String: String]
     var id: Int? { desktop?.id }
 }
 
@@ -75,8 +76,7 @@ struct StripProjection {
     let liveNatural: [StripEntry]
     let liveOrderIDs: [String]
     let appKeyByChipID: [String: String]
-    /// 每张窗口卡最终显示的标签（去掉应用名后缀 + 同组公共段，issue #41）。
-    /// 按**这条 bar 上实际显示的卡**算出来的，所以只能来自投影层，不能在 `StripItem` 里算。
+    /// Visible window labels, scoped to same-app windows within each desktop strip.
     let labelTitleByChipID: [String: String]
     let entries: [StripEntry]
     let layoutKeys: [StripLayoutKey]
@@ -165,12 +165,12 @@ struct StripLayoutKey: Equatable {
 
     enum Form: Equatable { case zero, single, multi, launcher }
 
-    init(_ entry: StripEntry) {
+    init(_ entry: StripEntry, showsTitle: Bool) {
         id = entry.id
         switch entry {
         case let .window(item):
             if item.isAppLevelFallback { form = .zero }
-            else if item.showsTitle    { form = .multi }
+            else if showsTitle        { form = .multi }
             else                        { form = .single }
         case .messagingApp:
             form = .launcher    // both states render as a fixed-size icon chip
@@ -180,7 +180,9 @@ struct StripLayoutKey: Equatable {
             form = .launcher    // fixed-size folder chip
         case .shelf, .trash:
             form = .launcher    // fixed-size shelf chip
-        case .desktop, .desktopWindow, .divider:
+        case .desktopWindow:
+            form = showsTitle ? .multi : .single
+        case .desktop, .divider:
             form = .launcher    // fixed-size separator, no animation form change
         case .externalDropGhost:
             form = .launcher    // 一张卡的宽度，和保留占位同形

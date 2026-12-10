@@ -187,13 +187,6 @@ extension DockStripView {
             if !shows { otherDisplayIDs.insert(entry.id) }
             return shows
         }
-        // 卡片标签：同一应用的几张卡共享的那一段不承担区分作用，去掉（issue #41）。
-        //
-        // **按「这条 bar 上实际显示的卡」分组**，所以算在 `renderedLive` 定案之后：④ 下每块屏
-        // 只显示本屏的窗口，公共段各屏不同，按全集算会把某块屏上仅剩的一张卡剥掉唯一的区分信息。
-        // 也**必须在「拖出即合拢」的剔除之前**——拖走一张卡会让剩下的卡重算公共段，标签当场变长，
-        // 拖到一半文字跳动。
-        let labelTitleByChipID = Self.labelTitles(for: renderedLive, heldTitles: runtime.heldLabelTitlesByChipID)
         // 让位空档（从访达拖应用进条的悬停预览）。**注入点必须在这里**：顺序层
         // （`stripOrderStore.reconciled`）和多屏过滤都已经跑完，所以空档进不了 `liveOrderIDs`
         // 和 `appKeys`——顺序层一旦记住这个幽灵 id，就会在它消失后按 5s 缺席锚点继续为它留位。
@@ -233,6 +226,9 @@ extension DockStripView {
                                             trackedWindows: snapshotItems, displayScope: displayFilter.scope,
                                             head: headEntries, tail: tailEntries, collapsedID: collapsedEntryID)
         let entries = desktopStrips.flatMap(\.entries)
+        let labelTitleByChipID = desktopStrips.reduce(into: [String: String]()) { titles, strip in
+            titles.merge(strip.labelTitleByChipID, uniquingKeysWith: { first, _ in first })
+        }
         let messagingIDs = messaging.compactMap { entry -> String? in
             guard case let .messagingApp(bundleID, _) = entry else { return nil }
             return bundleID
@@ -306,7 +302,7 @@ extension DockStripView {
             appKeyByChipID: appKeys,
             labelTitleByChipID: labelTitleByChipID,
             entries: entries,
-            layoutKeys: entries.map(StripLayoutKey.init),
+            layoutKeys: entries.map { StripLayoutKey($0, showsTitle: labelTitleByChipID[$0.id] != nil) },
             messagingIDs: messagingIDs,
             draggingID: draggingID,
             badgeEntryIDByBundle: badgeEntryIDByBundle,
@@ -334,9 +330,11 @@ extension DockStripView {
             return result
         }
 
+        let heldTitles = runtime.heldLabelTitlesByChipID
         let desktops = snapshot.desktops.filter { displayScope == nil || $0.displayUUID == displayScope }
         guard let sharedDesktop = desktops.first(where: \.isCurrent) ?? desktops.first else {
-            return [DesktopStrip(desktop: nil, entries: withSharedControls(entries))]
+            return [DesktopStrip(desktop: nil, entries: withSharedControls(entries),
+                                 labelTitleByChipID: Self.labelTitles(for: entries, heldTitles: heldTitles))]
         }
         let visibleDesktopIDs = Set(desktops.map(\.id))
         var ungrouped: [StripEntry] = []
@@ -366,32 +364,41 @@ extension DockStripView {
         }
 
         return desktops.map { desktop in
-            let windows = grouped[desktop.id] ?? []
-            let chips = desktop.id == sharedDesktop.id
-                ? withSharedControls(ungrouped + windows)
+            let hasSharedControls = desktop.id == sharedDesktop.id
+            let windows = (hasSharedControls ? ungrouped : []) + (grouped[desktop.id] ?? [])
+            let chips = hasSharedControls
+                ? withSharedControls(windows)
                 : windows.filter { $0.id != collapsedID }
-            return DesktopStrip(desktop: desktop, entries: chips.isEmpty ? [.desktop(desktop)] : chips)
+            // Count before hiding a dragged card so the remaining card keeps its width during the drag.
+            return DesktopStrip(desktop: desktop, entries: chips.isEmpty ? [.desktop(desktop)] : chips,
+                                labelTitleByChipID: Self.labelTitles(for: windows, heldTitles: heldTitles))
         }
     }
 
-    /// 每张窗口卡最终显示的标签：先去掉尾部的应用名，再去掉同一应用几张卡共享的公共段。
-    ///
-    /// 两步都要留着：④ 下一条 bar 上可能只剩某应用的一张卡（`showsTitle` 仍为 true、照样显示
-    /// 标题），没有同伴可比对公共段，这时只有应用名那一步能生效。
-    /// `heldTitles`：标签跟随抑制（`WindowTitleSettle`）冻结中的卡 → 该显示的标题，只在这里替换，
-    /// 气泡（`fullTitle`）与菜单仍用 `item.title`。
+    /// A title distinguishes windows only from other windows of the same app in this strip.
+    /// Both AX-backed and WindowServer windows count. Launchers do not count.
     private static func labelTitles(for entries: [StripEntry], heldTitles: [String: String]) -> [String: String] {
-        var itemsByApp: [String: [(id: String, title: String)]] = [:]
-        for case let .window(item) in entries {
-            let appName = item.bundleIdentifier.map(AppDisplayNameResolver.displayName(for:)) ?? item.appID
-            let resolved = WindowDisplayTitle.resolve(rawTitle: heldTitles[item.id] ?? item.title, fallbackName: appName)
-            let withoutApp = WindowDisplayTitle.trimmingAppNameSuffix(resolved, appName: appName)
-            itemsByApp[item.bundleIdentifier ?? item.appID, default: []].append((item.id, withoutApp))
+        var itemsByApp: [String: [(id: String, title: String, bundleID: String?)]] = [:]
+        for entry in entries {
+            switch entry {
+            case let .window(item) where !item.isAppLevelFallback:
+                let title = heldTitles[item.id] ?? item.title
+                itemsByApp[item.bundleIdentifier ?? item.appID, default: []].append((item.id, title, item.bundleIdentifier))
+            case let .desktopWindow(window):
+                itemsByApp[window.bundleID, default: []].append((entry.id, window.title, window.bundleID))
+            default:
+                continue
+            }
         }
 
         var labels: [String: String] = [:]
-        for (_, group) in itemsByApp {
-            let trimmed = StripSharedAffixTrim.trimmingSharedAffixes(group.map(\.title))
+        for (appKey, group) in itemsByApp where group.count > 1 {
+            let appName = group.first?.bundleID.map(AppDisplayNameResolver.displayName(for:)) ?? appKey
+            let titles = group.map {
+                let title = WindowDisplayTitle.resolve(rawTitle: $0.title, fallbackName: appName)
+                return WindowDisplayTitle.trimmingAppNameSuffix(title, appName: appName)
+            }
+            let trimmed = StripSharedAffixTrim.trimmingSharedAffixes(titles)
             for (entry, label) in zip(group, trimmed) { labels[entry.id] = label }
         }
         return labels

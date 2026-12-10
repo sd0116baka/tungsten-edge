@@ -39,6 +39,7 @@ struct ChipView: View {
     /// compile error (same rule as `scale`): the two strip call sites both have the projection in hand.
     let isFrontWindow: Bool
     var iconOnly: Bool = false
+    var showsWindowTitle: Bool? = nil
     var showRunningDot: Bool = false
     /// 见 `EnvironmentValues.isDragCarrierSnapshot`：拍副本时不画圆点、不烘投影。
     @Environment(\.isDragCarrierSnapshot) private var isDragCarrierSnapshot
@@ -74,7 +75,7 @@ struct ChipView: View {
         hoverStyle.showsQuietHoverFeedback(isHovering: isHovered)
     }
     private var animationTraceKind: String {
-        !iconOnly && (item.showsTitle || isMessagingAppWindow) ? "window" : "icon"
+        displaysTitle ? "window" : "icon"
     }
 
     /// 按压状态的诊断出口。状态机本身在 `ChipPressFeedback` 里，这里只补 trace。
@@ -116,15 +117,19 @@ struct ChipView: View {
         return !item.isAppLevelFallback && messagingStore.contains(bid)
     }
 
+    private var displaysTitle: Bool {
+        !iconOnly && (showsWindowTitle ?? (item.showsTitle || isMessagingAppWindow))
+    }
+
     var body: some View {
         Group {
-            if !iconOnly && (item.showsTitle || isMessagingAppWindow) {
+            if displaysTitle {
                 multiWindowChip
             } else {
                 bareIconChip
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: item.showsTitle)
+        .animation(.easeInOut(duration: 0.2), value: displaysTitle)
         // 卡槽一空就清按压（理由见 `slotHidden`）。卡此刻透明，这次回弹没人看得见。
         .onChange(of: slotHidden) { hidden in
             if hidden, isTapPressed { isTapPressed = false }

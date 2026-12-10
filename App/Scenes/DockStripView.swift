@@ -1279,6 +1279,13 @@ struct DockStripView: View {
         }
     }
 
+    private func desktopWindowIcon(_ window: DesktopDockWindow, size: CGFloat) -> some View {
+        Image(nsImage: AppIconResolver.icon(for: window.bundleID))
+            .resizable()
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+
     private func desktopBar(_ strip: DesktopStrip, projection: StripProjection) -> some View {
         let active = strip.desktop?.isCurrent == true
         let dimmed = strip.desktop?.isCurrent == false
@@ -1356,6 +1363,7 @@ struct DockStripView: View {
                      // 只有 app-* 兜底卡（访达常驻 / 保留兜底）代表整个应用；普通窗口卡不列。
                      showsWindowListInMenu: item.isAppLevelFallback,
                      isFrontWindow: projection.frontWindowChipIDs.contains(item.id),
+                     showsWindowTitle: projection.labelTitleByChipID[item.id] != nil,
                      showRunningDot: true,
                      drawerTap: { tapWindow(item) },
                      pulseNonce: chipPulseNonces[item.id] ?? 0,
@@ -1373,23 +1381,35 @@ struct DockStripView: View {
             .accessibilityAddTraits(desktop.isCurrent ? .isSelected : [])
         case let .desktopWindow(window):
             Button { desktopInventory.activate(window: window) } label: {
-                HStack(spacing: 5 * dockScale) {
-                    Image(nsImage: AppIconResolver.icon(for: window.bundleID))
-                        .resizable()
-                        .frame(width: 23 * dockScale, height: 23 * dockScale)
-                        .accessibilityHidden(true)
-                    Text(window.title)
-                        .font(.system(size: 11 * dockScale))
-                        .lineLimit(1)
+                if let title = projection.labelTitleByChipID[entry.id] {
+                    HStack(spacing: 5 * dockScale) {
+                        desktopWindowIcon(window, size: 23 * dockScale)
+                        Text(title)
+                            .font(.system(size: 11 * dockScale))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 7 * dockScale)
+                    .frame(maxWidth: 154 * dockScale)
+                    .frame(height: 32 * dockScale)
+                    .background(RoundedRectangle(cornerRadius: 8 * dockScale).fill(Color.primary.opacity(0.07)))
+                    .contentShape(Rectangle())
+                    .fixedSize()
+                } else {
+                    desktopWindowIcon(window, size: ChipHoverVisual.resolve(progress: 0, scale: dockScale).bareIconSize)
+                        .frame(width: ChipPillMetrics.cardWidth * dockScale,
+                               height: ChipPillMetrics.chipHeight * dockScale)
+                        .overlay(alignment: .bottom) {
+                            Circle()
+                                .fill(theme.runningDot.color)
+                                .frame(width: ChipPillMetrics.runningDotSize * dockScale,
+                                       height: ChipPillMetrics.runningDotSize * dockScale)
+                                .padding(.bottom, ChipPillMetrics.runningDotBottomPadding * dockScale)
+                        }
+                        .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 7 * dockScale)
-                .frame(maxWidth: 154 * dockScale)
-                .frame(height: 32 * dockScale)
-                .background(RoundedRectangle(cornerRadius: 8 * dockScale).fill(Color.primary.opacity(0.07)))
-                .contentShape(Rectangle())
-                .fixedSize()
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(window.title))
             .help(window.title)
         case .divider:
             Rectangle()
