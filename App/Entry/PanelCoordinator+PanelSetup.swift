@@ -83,6 +83,18 @@ extension PanelCoordinator {
         if let (backgroundPanel, backgroundView) = glassBackground {
             dockGlassBackgroundPanel = backgroundPanel
             dockGlassBackgroundView = backgroundView
+            // A rectangular background window would paint across the gaps between desktop bars.
+            desktopPlateSubscription = DesktopDockInventory.shared.$snapshot
+                .map { $0.desktops.count <= 1 }
+                .removeDuplicates()
+                .sink { [weak self] singleBar in
+                    guard let self, let dock = self.dockPanel, dock.isVisible else { return }
+                    if singleBar {
+                        backgroundPanel.order(.below, relativeTo: dock.windowNumber)
+                    } else {
+                        backgroundPanel.orderOut(nil)
+                    }
+                }
         }
     }
 
@@ -129,6 +141,7 @@ extension PanelCoordinator {
     }
 
     func tearDownTaskbarGlassBackground() {
+        desktopPlateSubscription = nil
         guard let background = dockGlassBackgroundPanel else { return }
         if DockGlassPresentation.configuration.requestedWindowBlurRadius != nil {
             _ = TEDockGlassSetWindowBackgroundBlurRadius(background.windowNumber, 0)
@@ -141,19 +154,20 @@ extension PanelCoordinator {
     }
 
     func orderDockSurfaceFront() {
+        let singlePlate = DesktopDockInventory.shared.snapshot.desktops.count <= 1 ? dockGlassBackgroundPanel : nil
         let ordering = DockLiquidGlassPanelLifecyclePlan.ordering(
-            isCompositeActive: dockGlassBackgroundPanel != nil,
+            isCompositeActive: singlePlate != nil,
             shouldShow: true
         )
         for role in ordering {
             switch role {
             case .background:
-                dockGlassBackgroundPanel?.orderFrontRegardless()
+                singlePlate?.orderFrontRegardless()
             case .content:
                 dockPanel?.orderFrontRegardless()
             }
         }
-        if let background = dockGlassBackgroundPanel, let dock = dockPanel {
+        if let background = singlePlate, let dock = dockPanel {
             background.order(.below, relativeTo: dock.windowNumber)
         }
     }

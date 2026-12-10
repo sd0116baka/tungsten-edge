@@ -1,0 +1,253 @@
+import AppKit
+import ApplicationServices
+import Combine
+
+struct DockDesktop: Hashable {
+    let id: Int
+    let displayUUID: String
+    let displayFrame: CGRect
+    let number: Int
+    let isCurrent: Bool
+    let isFullscreen: Bool
+
+    var name: String {
+        if isFullscreen { return String(localized: "Full Screen") }
+        return String(localized: "Desktop \(number)")
+    }
+
+    // CGRect is Equatable; the Space ID is the stable identity.
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+struct DesktopDockWindow: Hashable {
+    let id: CGWindowID
+    let pid: pid_t
+    let bundleID: String
+    let title: String
+    let bounds: CGRect
+
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+struct DesktopDockSnapshot: Equatable {
+    var desktops: [DockDesktop] = []
+    var membershipByWindow: [CGWindowID: [Int]] = [:]
+    var windows: [DesktopDockWindow] = []
+
+    func desktopID(for windowID: CGWindowID?) -> Int? {
+        guard let windowID, let memberships = membershipByWindow[windowID],
+              memberships.count == 1 else { return nil }
+        return memberships.first
+    }
+}
+
+@MainActor
+final class DesktopDockInventory: ObservableObject {
+    static let shared = DesktopDockInventory()
+
+    @Published private(set) var snapshot = DesktopDockSnapshot()
+    private var refreshTimer: AnyCancellable?
+    private var spaceChange: AnyCancellable?
+    private var activation: Task<Void, Never>?
+
+    private init() {
+        refresh()
+        // Space creation, deletion, reordering and window moves do not always change the active Space.
+        refreshTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect().sink { [weak self] _ in
+            self?.refresh()
+        }
+        spaceChange = NSWorkspace.shared.notificationCenter
+            .publisher(for: NSWorkspace.activeSpaceDidChangeNotification)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refresh() }
+    }
+
+    private func refresh() {
+        let desktops = Self.desktops()
+        guard !desktops.isEmpty,
+              let inventory = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return }
+        let apps = Dictionary(uniqueKeysWithValues: NSWorkspace.shared.runningApplications.map {
+            ($0.processIdentifier, $0)
+        })
+        let desktopIDs = Set(desktops.map(\.id))
+        var next = DesktopDockSnapshot(desktops: desktops)
+        for info in inventory {
+            guard let id = info[kCGWindowNumber as String] as? CGWindowID,
+                  let layer = info[kCGWindowLayer as String] as? Int, layer >= 0,
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+                  let app = apps[pid], let bundleID = app.bundleIdentifier,
+                  pid != ProcessInfo.processInfo.processIdentifier,
+                  let memberships = WindowSpaceMembershipReader.spaceIDs(forWindowNumber: Int(id))
+            else { continue }
+            let spaces = memberships.filter(desktopIDs.contains)
+            guard !spaces.isEmpty else { continue }
+            next.membershipByWindow[id] = spaces
+
+            // The tracker supplies AX-backed windows whenever available. WindowServer fills in the
+            // standard windows macOS hides from AX while they are on another desktop.
+            guard layer == 0, app.activationPolicy == .regular, spaces.count == 1,
+                  let dictionary = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: dictionary),
+                  bounds.width >= 120, bounds.height >= 80,
+                  let alpha = info[kCGWindowAlpha as String] as? Double, alpha > 0
+            else { continue }
+            let appName = app.localizedName ?? bundleID
+            let title = WindowDisplayTitle.resolve(rawTitle: info[kCGWindowName as String] as? String,
+                                                   fallbackName: appName)
+            let candidate = DockWindowEligibilityPolicy.Candidate(
+                bundleIdentifier: bundleID, appName: appName, title: title,
+                subrole: nil, bounds: bounds, alpha: alpha, activationPolicy: app.activationPolicy,
+                executablePath: app.executableURL?.path
+            )
+            guard DockWindowEligibilityPolicy().evaluate(candidate) == .keep else { continue }
+            next.windows.append(DesktopDockWindow(id: id, pid: pid, bundleID: bundleID, title: title, bounds: bounds))
+        }
+        // The WindowServer delivers its list in z-order, which changes whenever a window is raised.
+        next.windows.sort { $0.id < $1.id }
+        if snapshot != next { snapshot = next }
+    }
+
+    static func desktops() -> [DockDesktop] {
+        let layouts = ManagedSpaceLayoutReader.layouts()
+        guard let primary = NSScreen.screens.first else { return [] }
+        let otherScreens = NSScreen.screens.dropFirst().sorted {
+            ($0.frame.minX, -$0.frame.maxY) < ($1.frame.minX, -$1.frame.maxY)
+        }
+        var desktopNumber = 0
+        return ([primary] + otherScreens).flatMap { screen -> [DockDesktop] in
+            guard let uuid = ManagedSpaceLayoutReader.displayUUIDString(for: screen),
+                  let displayNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+                  let row = layouts.first(where: {
+                      $0.displayIdentifier == uuid || (screen == primary && $0.displayIdentifier == "Main")
+                  }) else { return [] }
+            return row.layout.orderedSpaceIDs.map { id in
+                let fullscreen = row.layout.fullscreenSpaceIDs.contains(id)
+                if !fullscreen { desktopNumber += 1 }
+                return DockDesktop(id: id, displayUUID: uuid,
+                                   displayFrame: CGDisplayBounds(displayNumber.uint32Value),
+                                   number: desktopNumber, isCurrent: row.layout.currentSpaceID == id,
+                                   isFullscreen: fullscreen)
+            }
+        }
+    }
+
+    func activate(desktopID: Int, then action: @escaping @MainActor () -> Void = {}) {
+        guard activation == nil else { return }
+        let desktops = Self.desktops()
+        guard let target = desktops.first(where: { $0.id == desktopID }) else { return }
+        if target.isCurrent { action(); return }
+        let displayDesktops = desktops.filter { $0.displayUUID == target.displayUUID }
+        guard let index = displayDesktops.firstIndex(of: target) else { return }
+
+        activation = Task {
+            defer { activation = nil }
+            let selected = await Task.detached(priority: .userInitiated) {
+                MissionControlDesktopPicker.select(index: index, count: displayDesktops.count,
+                                                   displayFrame: target.displayFrame)
+            }.value
+            if selected {
+                for _ in 0..<60 {
+                    if Self.desktops().contains(where: { $0.id == desktopID && $0.isCurrent }) {
+                        refresh()
+                        action()
+                        return
+                    }
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                }
+            }
+            NSSound.beep()
+        }
+    }
+
+    func activate(window: DesktopDockWindow) {
+        guard let desktopID = snapshot.desktopID(for: window.id) else { return }
+        activate(desktopID: desktopID) {
+            guard let app = NSRunningApplication(processIdentifier: window.pid),
+                  app.bundleIdentifier == window.bundleID else { return }
+            _ = app.unhide()
+            let reader = AXWindowReader()
+            let executor = AccessibilityWindowActionExecutor(reader: reader)
+            if let handle = reader.captureHandle(forPID: window.pid, cgWindowID: window.id, messagingTimeout: 0.25) {
+                let target = AccessibilityWindowActionExecutor.WindowTarget(
+                    pid: window.pid, title: window.title, bounds: window.bounds
+                )
+                let actionHandle = AccessibilityWindowActionExecutor.fastHandle(from: handle, target: target)
+                _ = executor.activate(actionHandle, requiresFocusedConfirmation: false, knownCGWindowID: window.id)
+            } else if WindowSpaceMembershipReader.spaceIDs(forWindowNumber: Int(window.id))?.contains(desktopID) == true {
+                _ = executor.focusWindowEarly(pid: window.pid, cgWindowID: window.id)
+                if !app.isActive { _ = app.activate(options: []) }
+            }
+        }
+    }
+}
+
+private enum MissionControlDesktopPicker {
+    typealias DockNotification = @convention(c) (CFString, UnsafeRawPointer?) -> Void
+
+    static func select(index: Int, count: Int, displayFrame: CGRect) -> Bool {
+        guard AXIsProcessTrusted(),
+              let framework = dlopen("/System/Library/Frameworks/ApplicationServices.framework/Frameworks/HIServices.framework/HIServices", RTLD_LAZY)
+        else { return false }
+        defer { dlclose(framework) }
+        guard let symbol = dlsym(framework, "CoreDockSendNotification") else { return false }
+        let notify = unsafeBitCast(symbol, to: DockNotification.self)
+        let roots = ["com.apple.WindowManager", "com.apple.dock"].compactMap { identifier -> AXUIElement? in
+            guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: identifier).first else { return nil }
+            let root = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(root, 0.4)
+            return root
+        }
+
+        func button() -> AXUIElement? {
+            for root in roots {
+                let displays = children(root).flatMap { child in
+                    identifier(child) == "mc" ? children(child) : [child]
+                }.filter { identifier($0) == "mc.display" }
+                for display in displays where position(display) == displayFrame.origin {
+                    guard let spaces = children(display).first(where: { identifier($0) == "mc.spaces" }),
+                          let list = children(spaces).first(where: { identifier($0) == "mc.spaces.list" })
+                    else { continue }
+                    let buttons = children(list)
+                    if buttons.count == count, buttons.indices.contains(index) { return buttons[index] }
+                }
+            }
+            return nil
+        }
+
+        if let existing = button() {
+            return AXUIElementPerformAction(existing, kAXPressAction as CFString) == .success
+        }
+        notify("com.apple.expose.awake" as CFString, nil)
+        for _ in 0..<20 {
+            Thread.sleep(forTimeInterval: 0.05)
+            guard let target = button() else { continue }
+            // Allow the desktop thumbnails to settle before pressing one.
+            Thread.sleep(forTimeInterval: 0.2)
+            if AXUIElementPerformAction(target, kAXPressAction as CFString) == .success { return true }
+        }
+        notify("com.apple.expose.awake" as CFString, nil)
+        return false
+    }
+
+    private static func children(_ element: AXUIElement) -> [AXUIElement] {
+        attribute(kAXChildrenAttribute, of: element) as? [AXUIElement] ?? []
+    }
+
+    private static func identifier(_ element: AXUIElement) -> String? {
+        attribute(kAXIdentifierAttribute, of: element) as? String
+    }
+
+    private static func position(_ element: AXUIElement) -> CGPoint? {
+        guard let value = attribute(kAXPositionAttribute, of: element),
+              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        let point = unsafeBitCast(value, to: AXValue.self)
+        var position = CGPoint.zero
+        return AXValueGetValue(point, .cgPoint, &position) ? position : nil
+    }
+
+    private static func attribute(_ attribute: String, of element: AXUIElement) -> CFTypeRef? {
+        var value: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+        return value
+    }
+}

@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 /// a pinned folder/shelf entry, or a zone divider.
 enum StripEntry: Identifiable, Hashable {
     case window(StripItem)
+    case desktop(DockDesktop)
+    case desktopWindow(DesktopDockWindow)
     /// Constant app-icon chip for a pinned messaging app. Carries the main window's
     /// StripItem when it exists (the chip then *is* that window: toggle + full window
     /// menu); when the main window is gone, tap sends a reopen (Dock-icon-click
@@ -39,6 +41,8 @@ enum StripEntry: Identifiable, Hashable {
     var id: String {
         switch self {
         case let .window(item): return item.id
+        case let .desktop(desktop): return "desktop-\(desktop.id)"
+        case let .desktopWindow(window): return "desktop-window-\(window.id)"
         // Stable id regardless of main-window presence, so the chip doesn't churn
         // when the main window opens/closes.
         case let .messagingApp(bid, _): return "msg-app-\(bid)"
@@ -52,7 +56,14 @@ enum StripEntry: Identifiable, Hashable {
     }
 }
 
+struct DesktopStrip: Identifiable {
+    let desktop: DockDesktop?
+    let entries: [StripEntry]
+    var id: Int? { desktop?.id }
+}
+
 struct StripProjection {
+    let desktopStrips: [DesktopStrip]
     var drawerBundleIDs: [String] = []
     var messagingAbsorbedIDs: Set<String> = []
     var trashAbsorbedIDs: Set<WindowID> = []
@@ -169,7 +180,7 @@ struct StripLayoutKey: Equatable {
             form = .launcher    // fixed-size folder chip
         case .shelf, .trash:
             form = .launcher    // fixed-size shelf chip
-        case .divider:
+        case .desktop, .desktopWindow, .divider:
             form = .launcher    // fixed-size separator, no animation form change
         case .externalDropGhost:
             form = .launcher    // 一张卡的宽度，和保留占位同形

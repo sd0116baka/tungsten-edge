@@ -88,7 +88,7 @@ enum DiagnosticSnapshotCollector {
                         case .pinnedFolder: extras.append(prefix + " kind=pinnedFolder"); continue
                         case .shelf: extras.append(prefix + " kind=shelf"); continue
                         case .trash: extras.append(prefix + " kind=trash"); continue
-                        case .divider, .externalDropGhost: continue
+                        case .divider, .externalDropGhost, .desktop, .desktopWindow: continue
                         }
                         let pid = item?.pid ?? capturedApps.first(where: { $0.bundleIdentifier == bid })?.pid
                         let line = "\(prefix) kind=\(kind) bundle=\(DiagnosticText.clean(bid ?? "?")) token=\(item?.id ?? "?") cgID=\(item?.cgWindowID.map(String.init) ?? "?") min=\(item.map { DiagnosticText.flag($0.status == WindowStatus.minimized.rawValue) } ?? "?")"

@@ -38,30 +38,26 @@ enum ManagedSpaceLayoutReader {
     }
 
     static func layout(forDisplayUUID uuid: String) -> SpaceLayoutSnapshot? {
+        layouts().first { $0.displayIdentifier == uuid }?.layout
+    }
+
+    static func layouts() -> [(displayIdentifier: String, layout: SpaceLayoutSnapshot)] {
         guard let symbols,
-              let displays = symbols.copy(symbols.cid) as? [[String: Any]] else { return nil }
-        for display in displays {
-            guard display["Display Identifier"] as? String == uuid,
+              let displays = symbols.copy(symbols.cid) as? [[String: Any]] else { return [] }
+        return displays.compactMap { display in
+            guard let identifier = display["Display Identifier"] as? String,
                   let spaces = display["Spaces"] as? [[String: Any]],
                   let current = display["Current Space"] as? [String: Any],
-                  let currentID = spaceID(current) else { continue }
-            var ordered: [Int] = []
-            var fullscreen: Set<Int> = []
-            for space in spaces {
-                guard let id = spaceID(space) else { continue }
-                ordered.append(id)
-                if space["type"] as? Int == SpaceLayoutSnapshot.fullscreenSpaceType {
-                    fullscreen.insert(id)
-                }
-            }
+                  let currentID = spaceID(current) else { return nil }
+            let ordered = spaces.compactMap(spaceID)
             guard !ordered.isEmpty else { return nil }
-            return SpaceLayoutSnapshot(
+            let fullscreen = spaces.filter { $0["type"] as? Int == SpaceLayoutSnapshot.fullscreenSpaceType }
+            return (identifier, SpaceLayoutSnapshot(
                 orderedSpaceIDs: ordered,
-                fullscreenSpaceIDs: fullscreen,
+                fullscreenSpaceIDs: Set(fullscreen.compactMap(spaceID)),
                 currentSpaceID: currentID
-            )
+            ))
         }
-        return nil
     }
 
     private static func spaceID(_ dict: [String: Any]) -> Int? {

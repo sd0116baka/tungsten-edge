@@ -31,6 +31,7 @@ extension DockStripView {
                 from: runtime.snapshot)
             : runtime.snapshot
         let snapshotItems = StripItem.items(from: stripSnapshot)
+        let desktopSnapshot = desktopInventory.snapshot
         let snapshotBundleIDs = Set(snapshotItems.compactMap(\.bundleIdentifier))
         let hiddenBundleIDs = Set(snapshotItems.compactMap { item in
             item.status == "hidden" ? item.bundleIdentifier : nil
@@ -74,7 +75,7 @@ extension DockStripView {
                 titleMatchesAppName: { AppDisplayNameResolver.titleMatchesAppName($0, bundleID: bid) }
             )
             let main = appWindows.first { $0.id == mainID }
-            if let main { absorbedWindowIDs.insert(main.id) }
+            if desktopSnapshot.desktops.isEmpty, let main { absorbedWindowIDs.insert(main.id) }
             if main == nil || appWindows.count > 1 {
                 MessagingZoneDiagnostics.record(bundleID: bid, windows: appWindows, mainID: main?.id)
             }
@@ -153,15 +154,17 @@ extension DockStripView {
         let claimedStrip = dragController.activeStripSurfaceID
         // 有运行圆点但没窗口的（应用级兜底卡、在运行却只剩占位的保留应用）只落主屏；
         // 没运行的占位是纯启动器，每屏都在（owner 2026-09-02：有圆点 = 只在一条上）。
+        let displayByDesktopID = Dictionary(uniqueKeysWithValues: desktopSnapshot.desktops.map { ($0.id, $0.displayUUID) })
         var otherDisplayIDs = Set<String>()
         let renderedLive = orderedLive.filter { entry in
             let subject: StripDisplayFilter.Subject
             switch entry {
             case let .window(item):
+                let desktopDisplay = desktopSnapshot.desktopID(for: item.cgWindowID).flatMap { displayByDesktopID[$0] }
                 subject = item.isAppLevelFallback
                     ? .runningWithoutWindow(displayUUID: runtime.noWindowHomeByBundle[item.bundleIdentifier ?? ""]
                                                          ?? item.displayUUID)
-                    : .window(displayUUID: item.displayUUID)
+                    : .window(displayUUID: desktopDisplay ?? item.displayUUID)
             case let .keptApp(bid):
                 subject = runningIDs.contains(bid)
                     ? .runningWithoutWindow(displayUUID: runtime.noWindowHomeByBundle[bid]
@@ -222,18 +225,10 @@ extension DockStripView {
         // divider between them.
         let headEntries = messaging + (settingsStore.showShelf ? [StripEntry.shelf] : [])
         let tailEntries = pinnedEntries + (settingsStore.showTrash ? [StripEntry.trash] : [])
-        var zones = [headEntries, liveWithGhost, tailEntries]
-            .map { zone in zone.filter { $0.id != collapsedEntryID } }
-            .filter { !$0.isEmpty }
-        var entries: [StripEntry] = []
-        if !zones.isEmpty {
-            entries = zones.removeFirst()
-            for (index, zone) in zones.enumerated() {
-                let dividerID = zone.first?.id == "trash" ? "zone-divider-trash" : "zone-divider-\(index)"
-                entries.append(.divider(id: dividerID))
-                entries += zone
-            }
-        }
+        let desktopStrips = makeDesktopStrips(liveWithGhost, snapshot: desktopSnapshot,
+                                            trackedWindows: snapshotItems, displayScope: displayFilter.scope,
+                                            head: headEntries, tail: tailEntries, collapsedID: collapsedEntryID)
+        let entries = desktopStrips.flatMap(\.entries)
         let messagingIDs = messaging.compactMap { entry -> String? in
             guard case let .messagingApp(bundleID, _) = entry else { return nil }
             return bundleID
@@ -293,6 +288,7 @@ extension DockStripView {
             )
             : []
         return StripProjection(
+            desktopStrips: desktopStrips,
             drawerBundleIDs: drawerStore.bundleIDs,
             messagingAbsorbedIDs: absorbedWindowIDs,
             trashAbsorbedIDs: trashAbsorbed,
@@ -312,6 +308,66 @@ extension DockStripView {
             badgeEntryIDByBundle: badgeEntryIDByBundle,
             frontWindowChipIDs: frontWindowChipIDs
         )
+    }
+
+    private func makeDesktopStrips(
+        _ entries: [StripEntry],
+        snapshot: DesktopDockSnapshot,
+        trackedWindows: [StripItem],
+        displayScope: String?,
+        head: [StripEntry],
+        tail: [StripEntry],
+        collapsedID: String?
+    ) -> [DesktopStrip] {
+        func withSharedControls(_ windows: [StripEntry]) -> [StripEntry] {
+            var result: [StripEntry] = []
+            for (index, zone) in [head, windows, tail].enumerated() {
+                let visible = zone.filter { $0.id != collapsedID }
+                guard !visible.isEmpty else { continue }
+                if !result.isEmpty { result.append(.divider(id: "zone-divider-\(index)")) }
+                result += visible
+            }
+            return result
+        }
+
+        let desktops = snapshot.desktops.filter { displayScope == nil || $0.displayUUID == displayScope }
+        guard let sharedDesktop = desktops.first(where: \.isCurrent) ?? desktops.first else {
+            return [DesktopStrip(desktop: nil, entries: withSharedControls(entries))]
+        }
+        let visibleDesktopIDs = Set(desktops.map(\.id))
+        var ungrouped: [StripEntry] = []
+        var grouped: [Int: [StripEntry]] = [:]
+        for entry in entries {
+            if case let .window(item) = entry, !item.isAppLevelFallback,
+               let desktopID = snapshot.desktopID(for: item.cgWindowID), visibleDesktopIDs.contains(desktopID) {
+                grouped[desktopID, default: []].append(entry)
+            } else {
+                ungrouped.append(entry)
+            }
+        }
+
+        let concreteWindows = trackedWindows.filter { !$0.isAppLevelFallback }
+        let trackedIDs = Set(concreteWindows.compactMap(\.cgWindowID))
+        let windowsByPID = Dictionary(grouping: concreteWindows, by: \.pid)
+        for window in snapshot.windows {
+            guard !trackedIDs.contains(window.id), !drawerStore.contains(window.bundleID),
+                  let desktopID = snapshot.desktopID(for: window.id), visibleDesktopIDs.contains(desktopID)
+            else { continue }
+            // Only use bounds to deduplicate AX windows without a WindowServer ID. Distinct windows
+            // can deliberately share a frame, particularly when they live on different desktops.
+            let duplicatesUnidentifiedWindow = windowsByPID[window.pid]?.contains {
+                $0.cgWindowID == nil && $0.bounds == window.bounds && $0.title == window.title
+            } ?? false
+            if !duplicatesUnidentifiedWindow { grouped[desktopID, default: []].append(.desktopWindow(window)) }
+        }
+
+        return desktops.map { desktop in
+            let windows = grouped[desktop.id] ?? []
+            let chips = desktop.id == sharedDesktop.id
+                ? withSharedControls(ungrouped + windows)
+                : windows.filter { $0.id != collapsedID }
+            return DesktopStrip(desktop: desktop, entries: chips.isEmpty ? [.desktop(desktop)] : chips)
+        }
     }
 
     /// 每张窗口卡最终显示的标签：先去掉尾部的应用名，再去掉同一应用几张卡共享的公共段。

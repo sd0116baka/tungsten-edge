@@ -1,6 +1,18 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Full Screen": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "全屏空间" } },
+        "zh-Hant": { "stringUnit": { "state": "translated", "value": "全螢幕空間" } }
+      }
+    },
+    "Desktop %lld": {
+      "localizations": {
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "桌面 %lld" } },
+        "zh-Hant": { "stringUnit": { "state": "translated", "value": "桌面 %lld" } }
+      }
+    },
     "A dragged file arrived as a temporary copy; the original file was used instead": {
       "extractionState": "manual",
       "localizations": {

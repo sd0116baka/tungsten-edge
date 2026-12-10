@@ -103,6 +103,7 @@
 		D2000000000000000000000A /* DragCarrierGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1000000000000000000000A /* DragCarrierGeometryTests.swift */; };
 		F20000000000000000000001 /* FullscreenIntentDecision.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000010 /* FullscreenIntentDecision.swift */; };
 		F20000000000000000000002 /* FullscreenIntentMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000011 /* FullscreenIntentMonitor.swift */; };
+		DA50DA000000000000000001 /* DesktopDockInventory.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA50DA000000000000000002 /* DesktopDockInventory.swift */; };
 		F1D0000000000000000000E1 /* OverlaySpaceHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1D0000000000000000000E0 /* OverlaySpaceHost.swift */; };
 		F20000000000000000000003 /* FullscreenIntentDecision.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000010 /* FullscreenIntentDecision.swift */; };
 		F20000000000000000000004 /* FullscreenIntentDecisionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000012 /* FullscreenIntentDecisionTests.swift */; };
@@ -647,6 +648,7 @@
 		D1000000000000000000000A /* DragCarrierGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DragCarrierGeometryTests.swift; sourceTree = "<group>"; };
 		F10000000000000000000010 /* FullscreenIntentDecision.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FullscreenIntentDecision.swift; sourceTree = "<group>"; };
 		F10000000000000000000011 /* FullscreenIntentMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FullscreenIntentMonitor.swift; sourceTree = "<group>"; };
+		DA50DA000000000000000002 /* DesktopDockInventory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopDockInventory.swift; sourceTree = "<group>"; };
 		F1D0000000000000000000E0 /* OverlaySpaceHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverlaySpaceHost.swift; sourceTree = "<group>"; };
 		F10000000000000000000012 /* FullscreenIntentDecisionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FullscreenIntentDecisionTests.swift; sourceTree = "<group>"; };
 		C30000000000000000000010 /* AppFallbackChipDecision.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppFallbackChipDecision.swift; sourceTree = "<group>"; };
@@ -1379,6 +1381,7 @@
 				E90000000000000000000003 /* FullscreenWindowClassifier.swift */,
 				F10000000000000000000010 /* FullscreenIntentDecision.swift */,
 				F10000000000000000000011 /* FullscreenIntentMonitor.swift */,
+				DA50DA000000000000000002 /* DesktopDockInventory.swift */,
 				F1D0000000000000000000E0 /* OverlaySpaceHost.swift */,
 				F1B0000000000000000000A0 /* ScrollReverserDecision.swift */,
 				F1B0000000000000000000B0 /* ScrollReverserMonitor.swift */,
@@ -1816,6 +1819,7 @@
 				E90000000000000000001005 /* FilePathNormalization.swift in Sources */,
 					F20000000000000000000001 /* FullscreenIntentDecision.swift in Sources */,
 					F20000000000000000000002 /* FullscreenIntentMonitor.swift in Sources */,
+					DA50DA000000000000000001 /* DesktopDockInventory.swift in Sources */,
 					F1D0000000000000000000E1 /* OverlaySpaceHost.swift in Sources */,
 					C30000000000000000000001 /* AppFallbackChipDecision.swift in Sources */,
 					C20000000000000000000001 /* RunningStateSweepDecision.swift in Sources */,

@@ -125,6 +125,7 @@ final class PanelCoordinator: NSObject {
     /// 这就是打开设置的唯一后路。
     var onRequestTaskbarMenu: ((NSEvent, NSView) -> Void)?
     var dockPanel: NSPanel?
+    var desktopPlateSubscription: AnyCancellable?
     var dockGlassBackgroundPanel: NonConstrainingPanel?
     var dockGlassBackgroundView: DockTaskbarLiquidGlassBackgroundView?
     /// 主任务条的 SwiftUI 承载器。窗口 frame 归 PanelCoordinator，内容尺寸只从这里读取。

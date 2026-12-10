@@ -13,6 +13,7 @@ struct DockStripView: View {
     @EnvironmentObject var pinnedFolderStore: PinnedFolderStore
     @EnvironmentObject var folderCoverStore: PinnedFolderCoverStore
     @EnvironmentObject var shelfStore: ShelfStore
+    @ObservedObject var desktopInventory = DesktopDockInventory.shared
     @ObservedObject var trashStore = TrashStateStore.shared
     @EnvironmentObject var settingsStore: AppSettingsStore
     @EnvironmentObject var displayTopologyStore: DisplayTopologyStore
@@ -209,30 +210,12 @@ struct DockStripView: View {
         // 任何一个 `@Published` 变化都会打翻整条。默认关，`DOCK_HOVER_TRACE=1` 才记。
         let _ = HoverTrace.stripBody(items: projection.entries.count, surface: stripSurfaceID)
         return ZStack {
-            // macOS 26 的 Liquid Glass 由统一底板接管；默认关闭，旧系统与未开关时仍是原毛玻璃。
-            DockPanelBackdrop(theme: theme,
-                              cornerRadius: taskbarCornerRadius,
-                              usesLiquidGlass: usesLiquidGlass,
-                              matchesDockRefraction: true)
-
-            // 玻璃厚度感：材质之上、内容之下。**默认关**，`DOCK_PANEL_THICKNESS=1` 才开
-            //（未验收的效果一律 opt-in，见 DockEffectSwitches）。深色则两层保险都不画，
-            // 整层不进视图树，保证深色逐像素冻结。
-            // 原生玻璃有真的边缘处理，这层「假厚度」叠上去没有意义，玻璃态一律不画。
-            if theme.drawsEffectiveThickness && !usesLiquidGlass {
-                theme.panelThicknessLayer(cornerRadius: taskbarCornerRadius)
-            }
-
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .center, spacing: Style.chipSpacing * dockScale) {
-                    ForEach(projection.entries) { entry in
-                        chipWithReorder(entry, projection: projection)
-                            .transition(landingEntryIDs.contains(entry.id)
-                                        ? Self.droppedAppLandingTransition
-                                        : Self.entryTransition)
+                HStack(spacing: 14 * dockScale) {
+                    ForEach(projection.desktopStrips) { strip in
+                        desktopBar(strip, projection: projection)
                     }
                 }
-                .padding(.horizontal, Style.chipContentInset * dockScale)
                 .frame(height: metrics.panelHeight)
                 // An app gap opening / moving / closing takes the panel's curve too: the bar grows and
                 // re-centres with it (`onAppGapPresenceChange`).
@@ -263,6 +246,7 @@ struct DockStripView: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: taskbarCornerRadius, style: .continuous))
             .compatLeadingScrollAnchor()
+            .onChange(of: projection.desktopStrips.map { $0.entries.count }) { _ in onAppGapPresenceChange() }
             .mask(alignment: .center) {
                 HStack(spacing: 0) {
                     LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
@@ -302,14 +286,6 @@ struct DockStripView: View {
                 shouldClaim: { taskbarMenuZoneClaims(atScreen: $0) }
             ))
         }
-        // The rim never changes during a drag: every drag-in (drawer icon, app, folder) is answered
-        // by the icons making way, and a rim that follows hover state is the surface that flickers.
-        .dockPanelRim(
-            cornerRadius: taskbarCornerRadius,
-            style: theme.panelRimStyle(highlighted: false),
-            lineWidth: theme.panelRimLineWidth(highlighted: false),
-            usesLiquidGlass: usesLiquidGlass
-        )
         // 外部拖放悬停期冻住条宽（理由见 `frozenStripWidth`）。**必须在下面那层
         // `.coordinateSpace(name: "strip")` 之前**：坐标空间视图的宽度因此在整段悬停里恒定，
         // `chipFrames` 与 `onDrop` 的落点仍然同源，挂载层一个字没动。
@@ -698,16 +674,18 @@ struct DockStripView: View {
               let entry = projection.entries.first(where: { $0.id == entryID }) else { return }
         switch entry {
         case let .window(item):
-            runtime.toggle(windowID: item.actionWindowID)
+            tapWindow(item)
         case let .messagingApp(bid, main):
             if let main {
-                runtime.toggle(windowID: main.actionWindowID)
+                tapWindow(main)
+            } else if activateDesktopWindow(bundleID: bid) {
+                return
             } else {
                 launcherTap(bid, hasRealWindow: projection.hasRealWindow(bundleID: bid))
             }
         case let .keptApp(bid):
             launcherTap(bid, hasRealWindow: false)   // 保留占位只在没有真窗口时存在
-        case .pinnedFolder, .shelf, .trash, .divider, .externalDropGhost:
+        case .pinnedFolder, .shelf, .trash, .divider, .externalDropGhost, .desktop, .desktopWindow:
             return   // 空档不可拖，也就不会有飞行中的载荷指向它
         }
     }
@@ -821,7 +799,7 @@ struct DockStripView: View {
                 : nil
             return DragCarrierGeometry.pickUpPose(chipHeight: height, pressedScale: nil,
                                                   hoverScale: hoverScale)
-        case .shelf, .trash, .divider, .externalDropGhost:
+        case .shelf, .trash, .divider, .externalDropGhost, .desktop, .desktopWindow:
             return .resting
         }
     }
@@ -1278,7 +1256,7 @@ struct DockStripView: View {
                     Color.clear.preference(key: TrashFramePreferenceKey.self,
                                            value: geo.frame(in: .named("strip")))
                 })
-        case .divider:
+        case .divider, .desktop, .desktopWindow:
             stripEntryView(entry, projection: projection)
         case .externalDropGhost:
             // 让位空档：**刻意不经 `stripEntryView`**。那个函数是悬停帧的唯一上报口，
@@ -1299,6 +1277,38 @@ struct DockStripView: View {
                        height: ChipPillMetrics.chipHeight * dockScale)
                 .contentShape(Rectangle())
         }
+    }
+
+    private func desktopBar(_ strip: DesktopStrip, projection: StripProjection) -> some View {
+        let active = strip.desktop?.isCurrent == true
+        let dimmed = strip.desktop?.isCurrent == false
+        let shape = RoundedRectangle(cornerRadius: taskbarCornerRadius, style: .continuous)
+        return HStack(spacing: Style.chipSpacing * dockScale) {
+            ForEach(strip.entries) { entry in
+                chipWithReorder(entry, projection: projection)
+                    .transition(landingEntryIDs.contains(entry.id)
+                                ? Self.droppedAppLandingTransition
+                                : Self.entryTransition)
+            }
+        }
+        .padding(.horizontal, Style.chipContentInset * dockScale)
+        .frame(height: metrics.panelHeight)
+        .background {
+            DockPanelBackdrop(theme: theme, cornerRadius: taskbarCornerRadius,
+                              usesLiquidGlass: usesLiquidGlass, matchesDockRefraction: true)
+                .allowsHitTesting(false)
+            if theme.drawsEffectiveThickness && !usesLiquidGlass {
+                theme.panelThicknessLayer(cornerRadius: taskbarCornerRadius)
+            }
+            if active { shape.fill(Color.accentColor.opacity(0.12)).allowsHitTesting(false) }
+        }
+        .dockPanelRim(cornerRadius: taskbarCornerRadius,
+                      style: theme.panelRimStyle(highlighted: active),
+                      lineWidth: theme.panelRimLineWidth(highlighted: active),
+                      usesLiquidGlass: usesLiquidGlass)
+        .opacity(dimmed ? 0.50 : 1)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(strip.desktop?.name ?? ""))
     }
 
     /// 悬停命中帧在这里**一处**上报（`StripHoverFramePreferenceKey`），所以四个区不可能漏
@@ -1347,9 +1357,39 @@ struct DockStripView: View {
                      showsWindowListInMenu: item.isAppLevelFallback,
                      isFrontWindow: projection.frontWindowChipIDs.contains(item.id),
                      showRunningDot: true,
+                     drawerTap: { tapWindow(item) },
                      pulseNonce: chipPulseNonces[item.id] ?? 0,
                      badgeText: windowBadge,
                      slotHidden: projection.draggingID == item.id)
+        case let .desktop(desktop):
+            Button { desktopInventory.activate(desktopID: desktop.id) } label: {
+                Color.clear
+                    .frame(width: ChipPillMetrics.cardWidth * dockScale,
+                           height: ChipPillMetrics.chipHeight * dockScale)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(desktop.name))
+            .accessibilityAddTraits(desktop.isCurrent ? .isSelected : [])
+        case let .desktopWindow(window):
+            Button { desktopInventory.activate(window: window) } label: {
+                HStack(spacing: 5 * dockScale) {
+                    Image(nsImage: AppIconResolver.icon(for: window.bundleID))
+                        .resizable()
+                        .frame(width: 23 * dockScale, height: 23 * dockScale)
+                        .accessibilityHidden(true)
+                    Text(window.title)
+                        .font(.system(size: 11 * dockScale))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 7 * dockScale)
+                .frame(maxWidth: 154 * dockScale)
+                .frame(height: 32 * dockScale)
+                .background(RoundedRectangle(cornerRadius: 8 * dockScale).fill(Color.primary.opacity(0.07)))
+                .fixedSize()
+            }
+            .buttonStyle(.plain)
+            .help(window.title)
         case .divider:
             Rectangle()
                 .fill(theme.zoneDivider.color)
@@ -1416,6 +1456,7 @@ struct DockStripView: View {
                              showsWindowListInMenu: true,
                              isFrontWindow: projection.frontWindowChipIDs.contains(main.id),
                              iconOnly: true, showRunningDot: true,
+                             drawerTap: { tapWindow(main) },
                              badgeText: badge,
                              slotHidden: draggingMessagingBundleID == bid)
                 } else {
@@ -1450,8 +1491,12 @@ struct DockStripView: View {
                                  badgeText: badge,
                                  slotHidden: draggingMessagingBundleID == bid,
                                  onTap: running
-                                    ? { Self.messagingFallbackTap(bundleID: bid,
-                                                                  hasRealWindow: projection.hasRealWindow(bundleID: bid)) }
+                                    ? {
+                                        if !activateDesktopWindow(bundleID: bid) {
+                                            Self.messagingFallbackTap(bundleID: bid,
+                                                                      hasRealWindow: projection.hasRealWindow(bundleID: bid))
+                                        }
+                                    }
                                     : nil,
                                  onLaunch: { runtime.beginLaunch(bid) })
                 }

@@ -130,6 +130,30 @@ extension DockStripView {
         onShelfPopupToggle(screenRect)
     }
 
+    func tapWindow(_ item: StripItem) {
+        let snapshot = desktopInventory.snapshot
+        if let desktop = snapshot.desktops.first(where: { $0.id == snapshot.desktopID(for: item.cgWindowID) }),
+           !desktop.isCurrent {
+            desktopInventory.activate(desktopID: desktop.id) {
+                runtime.activate(windowID: item.actionWindowID)
+            }
+        } else {
+            runtime.toggle(windowID: item.actionWindowID)
+        }
+    }
+
+    @discardableResult
+    func activateDesktopWindow(bundleID: String) -> Bool {
+        let snapshot = desktopInventory.snapshot
+        guard let window = snapshot.windows.first(where: { window in
+            window.bundleID == bundleID && snapshot.desktops.contains {
+                !$0.isCurrent && $0.id == snapshot.desktopID(for: window.id)
+            }
+        }) else { return false }
+        desktopInventory.activate(window: window)
+        return true
+    }
+
     /// Dock-icon-click equivalent: unhide + reopen. The app recreates its main window
     /// even when other windows are visible (verified with WeChat, 2026-06-12).
     /// 消息区图标**认不出主窗口**时的左键（第 3 条兜底，2026-08-23）：

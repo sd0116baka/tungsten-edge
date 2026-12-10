@@ -83,7 +83,7 @@ extension DockStripView {
                 : String(localized: "Shelf")
         case let .pinnedFolder(path):
             return FileManager.default.displayName(atPath: path)
-        case .divider, .externalDropGhost:
+        case .divider, .externalDropGhost, .desktop, .desktopWindow:
             // 空档本来就不上报悬停帧，走不到这儿；写死 nil 是第二道闸。
             return nil
         }
@@ -150,6 +150,8 @@ extension DockStripView {
 
     private func allStripChipFrames() -> [CGRect] {
         var frames = Array(chipFrames.values)
+        // Empty desktop targets and WindowServer-only windows also own their click area.
+        frames += stripHoverFrames.compactMap { id, rect in id.hasPrefix("desktop-") ? rect : nil }
         frames.append(contentsOf: folderChipFrames.values)
         frames.append(contentsOf: messagingChipFrames.values)
         if shelfFrame != .zero { frames.append(shelfFrame) }
