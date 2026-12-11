@@ -114,3 +114,45 @@ enum DesktopSwipe {
         withUnsafeBytes(of: value) { bytes.append(contentsOf: $0) }
     }
 }
+
+// WindowServer owns the outgoing frame throughout the transition. No pixels are
+// read into the app. A separate queue releases it even if an AX action stalls.
+final class DesktopWindowTransition {
+    private typealias Begin = @convention(c) (Int32, UnsafeRawPointer, UnsafeMutablePointer<Int32>) -> Int32
+    private typealias Invoke = @convention(c) (Int32, Int32, Float) -> Int32
+    private typealias Release = @convention(c) (Int32, Int32) -> Int32
+    private static let api: (connection: Int32, begin: Begin, invoke: Invoke, release: Release)? = {
+        guard let library = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
+              let connection = dlsym(library, "SLSMainConnectionID"),
+              let begin = dlsym(library, "SLSNewTransition"),
+              let invoke = dlsym(library, "SLSInvokeTransition"),
+              let release = dlsym(library, "SLSReleaseTransition") else { return nil }
+        return (unsafeBitCast(connection, to: (@convention(c) () -> Int32).self)(),
+                unsafeBitCast(begin, to: Begin.self), unsafeBitCast(invoke, to: Invoke.self),
+                unsafeBitCast(release, to: Release.self))
+    }()
+
+    private let lock = NSLock()
+    private var handle: Int32
+
+    init?() {
+        guard let api = Self.api else { return nil }
+        // CGSTransitionSpec: flags, dissolve, options, window (0 = entire display),
+        // followed by a null background-color pointer on 64-bit macOS.
+        let spec: [UInt32] = [0, 1, 0, 0, 0, 0]
+        var handle: Int32 = 0
+        guard spec.withUnsafeBytes({ api.begin(api.connection, $0.baseAddress!, &handle) }) == 0,
+              handle != 0 else { return nil }
+        self.handle = handle
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.55) { self.finish() }
+    }
+
+    func finish() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard handle != 0, let api = Self.api else { return }
+        _ = api.invoke(api.connection, handle, 0)
+        _ = api.release(api.connection, handle)
+        handle = 0
+    }
+}

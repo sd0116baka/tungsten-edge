@@ -136,7 +136,7 @@ extension DockStripView {
         let snapshot = desktopInventory.snapshot
         if let desktop = snapshot.desktops.first(where: { $0.id == snapshot.desktopID(for: item.cgWindowID) }),
            !desktop.isCurrent {
-            desktopInventory.activate(desktopID: desktop.id) {
+            desktopInventory.activate(desktopID: desktop.id, revealing: item.cgWindowID) {
                 runtime.activate(windowID: item.actionWindowID)
             }
         } else {

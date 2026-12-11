@@ -135,18 +135,27 @@ final class DesktopDockInventory: ObservableObject {
         }
     }
 
-    func activate(desktopID: Int, then action: @escaping @MainActor () -> Void = {}) {
+    func activate(desktopID: Int, revealing windowID: CGWindowID? = nil, then action: @escaping @MainActor () -> Void = {}) {
         guard activation == nil,
               let target = Self.desktops().first(where: { $0.id == desktopID }) else { return }
         if target.isCurrent { action(); return }
 
         activation = Task {
             defer { activation = nil }
+            // The WindowServer transition covers the whole screen. Only use it for
+            // a window click on a single display, where no other display is affected.
+            let transition = windowID != nil && NSScreen.screens.count == 1 ? DesktopWindowTransition() : nil
+            defer { transition?.finish() }
             if await switchUsingSwipe(to: target) {
                 action()
+                if let transition, let windowID {
+                    await waitForPresentation(of: windowID)
+                    transition.finish()
+                }
                 refresh()
                 return
             }
+            transition?.finish()
 
             // Keep the existing route for OS versions without the validated gesture,
             // or when the pointer is on a different display from the target.
@@ -187,9 +196,27 @@ final class DesktopDockInventory: ObservableObject {
         return Self.desktops().contains(where: { $0.id == id && $0.isCurrent })
     }
 
+    private func waitForPresentation(of windowID: CGWindowID) async {
+        for _ in 0..<24 {
+            let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
+                as? [[String: Any]] ?? []
+            let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let frontWindow = windows.first {
+                $0[kCGWindowLayer as String] as? Int == 0 &&
+                    $0[kCGWindowOwnerPID as String] as? pid_t == frontPID
+            }
+            if frontWindow?[kCGWindowNumber as String] as? CGWindowID == windowID {
+                // Ordering changes can precede the corresponding composited frame.
+                try? await Task.sleep(nanoseconds: 32_000_000)
+                return
+            }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
     func activate(window: DesktopDockWindow) {
         guard let desktopID = snapshot.desktopID(for: window.id) else { return }
-        activate(desktopID: desktopID) {
+        activate(desktopID: desktopID, revealing: window.id) {
             guard let app = NSRunningApplication(processIdentifier: window.pid),
                   app.bundleIdentifier == window.bundleID else { return }
             _ = app.unhide()
