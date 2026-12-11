@@ -225,6 +225,7 @@ extension PanelCoordinator {
     /// The store half of both drops. Never sends `.dropped`: that belongs to the moment of release.
     private func landDroppedApplications(_ bundleIDs: [String], placement: DrawerAppDrop.Placement) {
         var seen = Set<String>()
+        guard settingsStore.dockPinningEnabled else { return }
         let ids = bundleIDs.filter { KeptAppStore.canKeep($0) && seen.insert($0).inserted }
         guard !ids.isEmpty else { return }
         // Order first: `reconciled(members:)` appends a member it has no place for, so a

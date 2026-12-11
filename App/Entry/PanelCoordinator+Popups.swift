@@ -155,7 +155,7 @@ extension PanelCoordinator {
             onFileOpened: { [weak self] in self?.closeFolderPopup(sessionID: id) },
             onContentResize: { [weak self] size in self?.repositionFolderPopup(sessionID: id, animated: true, contentSize: size) },
             onPinFolder: { [weak self] url in self?.pinnedFolderStore.add(url.path) },
-            isFolderPinned: { [weak self] url in self?.pinnedFolderStore.contains(url.path) ?? true }
+            isFolderPinned: { [weak self] url in self?.pinnedFolderStore.canPin(url.path) != true }
         ))
     }
 
@@ -174,7 +174,7 @@ extension PanelCoordinator {
                 onClosePopup: { [weak self] in self?.closeFolderPopup(sessionID: id) },
                 onContentResize: { [weak self] size in self?.repositionFolderPopup(sessionID: id, animated: true, contentSize: size) },
                 onPinFolder: { [weak self] url in self?.pinnedFolderStore.add(url.path) },
-                isFolderPinned: { [weak self] url in self?.pinnedFolderStore.contains(url.path) ?? true }
+                isFolderPinned: { [weak self] url in self?.pinnedFolderStore.canPin(url.path) != true }
             ))
         }
     }
@@ -784,7 +784,7 @@ extension PanelCoordinator {
                 menu: { [weak self] index in
                     guard index < entries.count else { return nil }
                     let entry = entries[index]
-                    let canPin = entry.isDirectory && !(self?.pinnedFolderStore.contains(entry.url.path) ?? true)
+                    let canPin = entry.isDirectory && self?.pinnedFolderStore.canPin(entry.url.path) == true
                     return FileItemMenuBuilder.menu(for: .init(
                         url: entry.url,
                         isDirectory: entry.isDirectory,

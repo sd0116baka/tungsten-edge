@@ -24,6 +24,18 @@ final class KeptAppStore: ObservableObject {
 
     @Published private(set) var bundleIDs: [String]
 
+    private(set) var pinningEnabled = true
+
+    func setPinningEnabled(_ enabled: Bool) {
+        guard enabled != pinningEnabled else { return }
+        pinningEnabled = enabled
+        bundleIDs = enabled ? defaults.stringArray(forKey: Self.defaultsKey) ?? [] : []
+    }
+
+    var savedBundleIDs: [String] {
+        pinningEnabled ? bundleIDs : defaults.stringArray(forKey: Self.defaultsKey) ?? []
+    }
+
     private let defaults: UserDefaults
     private let logger = Logger(subsystem: "com.caye.macosdockcc.v2", category: "kept-app-store")
 
@@ -103,7 +115,7 @@ final class KeptAppStore: ObservableObject {
     }
 
     func canKeep(_ bundleID: String) -> Bool {
-        Self.canKeep(bundleID)
+        pinningEnabled && Self.canKeep(bundleID)
     }
 
     func contains(_ bundleID: String) -> Bool {
@@ -112,7 +124,7 @@ final class KeptAppStore: ObservableObject {
     }
 
     func add(_ bundleID: String) {
-        guard Self.canKeep(bundleID),
+        guard canKeep(bundleID),
               let normalized = Self.normalized(bundleID),
               !bundleIDs.contains(normalized) else { return }
         bundleIDs.append(normalized)
@@ -120,6 +132,7 @@ final class KeptAppStore: ObservableObject {
     }
 
     func remove(_ bundleID: String) {
+        guard pinningEnabled else { return }
         guard let normalized = Self.normalized(bundleID) else { return }
         let previousCount = bundleIDs.count
         bundleIDs.removeAll { $0 == normalized }

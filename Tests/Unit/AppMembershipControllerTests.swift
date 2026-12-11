@@ -29,6 +29,46 @@ final class AppMembershipControllerTests: XCTestCase {
         )
     }
 
+    func testPausingPinsHidesEntriesAndPreservesSavedOrderAcrossRelaunch() {
+        let defaults = makeDefaults()
+        let kept = KeptAppStore(defaults: defaults)
+        let messaging = MessagingAppStore(defaults: defaults)
+        let folders = PinnedFolderStore(defaults: defaults)
+        kept.add("example.one")
+        kept.add("example.two")
+        messaging.mark("example.two")
+        folders.add("/tmp/first")
+        folders.add("/tmp/second")
+        let original = kept.bundleIDs
+        let settings = AppSettingsStore(defaults: defaults)
+        XCTAssertTrue(settings.dockPinningEnabled)
+        settings.setDockPinningEnabled(false)
+
+        kept.setPinningEnabled(false)
+        messaging.setPinningEnabled(false)
+        folders.setPinningEnabled(false)
+        kept.remove("example.two")
+        kept.add("example.three")
+        messaging.unmark("example.two")
+        XCTAssertFalse(messaging.mark("example.three"))
+        folders.remove("/tmp/first")
+        folders.insert("/tmp/third", at: 0)
+        XCTAssertTrue(kept.bundleIDs.isEmpty)
+        XCTAssertTrue(messaging.bundleIDs.isEmpty)
+        XCTAssertTrue(folders.folderPaths.isEmpty)
+        XCTAssertEqual(kept.savedBundleIDs, original)
+
+        let relaunched = AppSettingsStore(defaults: defaults)
+        XCTAssertFalse(relaunched.dockPinningEnabled)
+        relaunched.setDockPinningEnabled(true)
+        kept.setPinningEnabled(true)
+        messaging.setPinningEnabled(true)
+        folders.setPinningEnabled(true)
+        XCTAssertEqual(kept.bundleIDs, original)
+        XCTAssertEqual(messaging.bundleIDs, ["example.two"])
+        XCTAssertEqual(folders.folderPaths, ["/tmp/first", "/tmp/second"])
+    }
+
     // MARK: - applyDragLanding（收纳落定补勾 kept；每次拖入都重新打开）
 
     func testApplyDragLandingEnablesKeptOnlyWhenEndedInDrawerFromStripOrMessaging() {

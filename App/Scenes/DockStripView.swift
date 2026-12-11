@@ -298,6 +298,7 @@ struct DockStripView: View {
         // DropDelegate 的 location 要与 folderChipFrames/shelfFrame 同源,挂到 .padding(shadowPadding)
         // 之后坐标就错位（评审拍板）。路由是纯函数 StripDropRouting.route,落点见 handleExternalDrop。
         .onDrop(of: [UTType.fileURL], delegate: StripFileDropDelegate(
+            pinningEnabled: settingsStore.dockPinningEnabled,
             // 关掉中转格后直接传 nil：ShelfFramePreferenceKey.reduce 刻意忽略 .zero，
             // 旧帧不会被清掉，只看帧的话落在原位置仍会误判成暂存。
             // Read at routing time, never copied here: the body no longer re-runs when the frames
@@ -1456,7 +1457,7 @@ struct DockStripView: View {
                 isHovered: hovered,
                 onTap: { shelfChipTapped() },
                 onClear: { shelfStore.clear() },
-                onAddFolder: onAddFolder
+                onAddFolder: settingsStore.dockPinningEnabled ? onAddFolder : nil
             )
             .stripEntrance(id: entrance ? entry.id : nil, delay: 0,
                            animatedEntryIDs: $animatedEntryIDs)

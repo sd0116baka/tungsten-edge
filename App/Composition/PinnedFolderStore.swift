@@ -15,6 +15,14 @@ final class PinnedFolderStore: ObservableObject {
     /// enumeration, no watcher), or a privacy-protected one — Downloads — raises the system's
     /// access prompt at first launch with no user action behind it. Cleared by the first open.
     private(set) var unopenedSeedPaths: Set<String> = []
+    private(set) var pinningEnabled = true
+
+    func setPinningEnabled(_ enabled: Bool) {
+        guard enabled != pinningEnabled else { return }
+        pinningEnabled = enabled
+        folderPaths = enabled ? defaults.stringArray(forKey: key) ?? [] : []
+    }
+
     private let defaults: UserDefaults
     private let key = "pinnedFolderPaths"
     private let sortKey = "pinnedFolderSortOrders"
@@ -63,7 +71,10 @@ final class PinnedFolderStore: ObservableObject {
 
     func contains(_ path: String) -> Bool { folderPaths.contains(Self.normalized(path)) }
 
+    func canPin(_ path: String) -> Bool { pinningEnabled && !contains(path) }
+
     func add(_ path: String) {
+        guard pinningEnabled else { return }
         let normalized = Self.normalized(path)
         guard !normalized.isEmpty, !folderPaths.contains(normalized) else { return }
         folderPaths.append(normalized)
@@ -72,6 +83,7 @@ final class PinnedFolderStore: ObservableObject {
 
     /// 拖放固定：插到显示序 index 位。已固定的路径 = 移到新位置（Dock 语义,重复拖入即重排）。
     func insert(_ path: String, at index: Int) {
+        guard pinningEnabled else { return }
         let normalized = Self.normalized(path)
         guard !normalized.isEmpty else { return }
         var next = folderPaths
@@ -98,6 +110,7 @@ final class PinnedFolderStore: ObservableObject {
     }
 
     func remove(_ path: String) {
+        guard pinningEnabled else { return }
         let normalized = Self.normalized(path)
         folderPaths.removeAll { $0 == normalized }
         if unopenedSeedPaths.contains(normalized) { setUnopenedSeeds(unopenedSeedPaths.subtracting([normalized])) }

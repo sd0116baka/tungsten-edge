@@ -22,6 +22,8 @@ final class AppMembershipController: ObservableObject {
         self.messagingStore = messagingStore
     }
 
+    var pinningEnabled: Bool { keptAppStore.pinningEnabled }
+
     /// Native check-menu toggle. It never changes placement. Kept may coexist with
     /// messaging identity under the unified model.
     func setKept(_ bundleID: String, enabled: Bool) {

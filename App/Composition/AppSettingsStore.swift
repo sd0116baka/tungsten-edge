@@ -102,6 +102,7 @@ final class AppSettingsStore: ObservableObject {
 
     @Published private(set) var launchAtLogin: Bool
     /// 中转格是否显示在固定文件夹区头位。关掉后它不再渲染，暂存的文件不受影响。
+    @Published private(set) var dockPinningEnabled: Bool
     @Published private(set) var showShelf: Bool
     @Published private(set) var showTrash: Bool
     /// Front-window bar: the running dot under the card whose window is in front stretches into a
@@ -185,6 +186,7 @@ final class AppSettingsStore: ObservableObject {
         // 从未写过时由下面的播种逻辑决定，而不是静默拿到一个注册出来的假历史值。
         defaults.register(defaults: [
             Keys.launchAtLogin: false,
+            Keys.dockPinningEnabled: true,
             Keys.showShelf: true,
             Keys.showTrash: true,
             Keys.frontWindowBar: false,
@@ -195,6 +197,7 @@ final class AppSettingsStore: ObservableObject {
         ])
 
         launchAtLogin = defaults.bool(forKey: Keys.launchAtLogin)
+        dockPinningEnabled = defaults.bool(forKey: Keys.dockPinningEnabled)
         showShelf = defaults.bool(forKey: Keys.showShelf)
         showTrash = defaults.bool(forKey: Keys.showTrash)
         frontWindowBar = defaults.bool(forKey: Keys.frontWindowBar)
@@ -409,6 +412,12 @@ final class AppSettingsStore: ObservableObject {
         defaults.set(value.rawValue, forKey: Keys.hoverStyle)
     }
 
+    func setDockPinningEnabled(_ value: Bool) {
+        guard value != dockPinningEnabled else { return }
+        dockPinningEnabled = value
+        defaults.set(value, forKey: Keys.dockPinningEnabled)
+    }
+
     func setShowShelf(_ value: Bool) {
         guard showShelf != value else { return }
         showShelf = value
@@ -603,6 +612,7 @@ final class AppSettingsStore: ObservableObject {
 
 private enum Keys {
     static let launchAtLogin = "com.tungsten.edge.launchAtLogin"
+    static let dockPinningEnabled = "com.tungsten.edge.dockPinningEnabled"
     static let showShelf = "com.tungsten.edge.showShelf"
     // Never read the retired com.tungsten.edge.trash.visible key.
     static let showTrash = "com.tungsten.edge.showTrash"

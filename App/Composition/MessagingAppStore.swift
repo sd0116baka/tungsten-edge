@@ -29,6 +29,18 @@ final class MessagingAppStore: ObservableObject {
     private let optOutKey = "messagingOptOutBundleIDsV2"
     private let legacyKey = "messagingBundleIDs"
     private let legacyOptOutKey = "messagingOptOutBundleIDs"
+    private(set) var pinningEnabled = true
+
+    func setPinningEnabled(_ enabled: Bool) {
+        guard enabled != pinningEnabled else { return }
+        pinningEnabled = enabled
+        bundleIDs = enabled ? defaults.stringArray(forKey: key) ?? [] : []
+    }
+
+    var savedBundleIDs: [String] {
+        pinningEnabled ? bundleIDs : defaults.stringArray(forKey: key) ?? []
+    }
+
     private let defaults: UserDefaults
 
     /// Built-in messaging app whitelist. Wrong/stale IDs are harmless (they never
@@ -92,7 +104,7 @@ final class MessagingAppStore: ObservableObject {
     /// `AppDelegate` 的订阅走 `receive(on: .main)` 异步派发，所以安全）。
     func isMessagingApp(_ id: String) -> Bool {
         guard !id.isEmpty else { return false }
-        return bundleIDs.contains(id)
+        return savedBundleIDs.contains(id)
             || Self.builtinMessagingIDs.contains(id)
             || Self.isSocialCategory(id)
     }
@@ -101,7 +113,7 @@ final class MessagingAppStore: ObservableObject {
     /// this was the first join, so the caller seeds kept on first join only.
     @discardableResult
     func mark(_ id: String) -> Bool {
-        guard !id.isEmpty else { return false }
+        guard pinningEnabled, !id.isEmpty else { return false }
         if optOutIDs.remove(id) != nil { persistOptOut() }
         guard !bundleIDs.contains(id) else { return false }
         bundleIDs.append(id)
@@ -111,6 +123,7 @@ final class MessagingAppStore: ObservableObject {
 
     /// Unmark: unpins and opts the app out of auto re-registration.
     func unmark(_ id: String) {
+        guard pinningEnabled else { return }
         bundleIDs.removeAll { $0 == id }
         optOutIDs.insert(id)
         persist()
@@ -153,6 +166,7 @@ final class MessagingAppStore: ObservableObject {
     @discardableResult
     func autoRegister(runningBundleIDs: Set<String>,
                       mainWindowIdentifiableBundleIDs: Set<String>) -> [String] {
+        guard pinningEnabled else { return [] }
         var added: [String] = []
         for id in runningBundleIDs {
             guard !id.isEmpty, !bundleIDs.contains(id), !optOutIDs.contains(id) else { continue }

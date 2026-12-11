@@ -30,10 +30,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let badgeStore = BadgeStore()
     let keptAppStore = KeptAppStore()
     lazy var stripOrderStore = StripOrderStore(
-        keptIDsProvider: { [keptAppStore] in Set(keptAppStore.bundleIDs) },
+        keptIDsProvider: { [keptAppStore] in Set(keptAppStore.savedBundleIDs) },
         stableKeptOrderProvider: { [keptAppStore, messagingStore] in
-            keptAppStore.bundleIDs.filter { !messagingStore.contains($0) }
+            let messaging = Set(messagingStore.savedBundleIDs)
+            return keptAppStore.savedBundleIDs.filter { !messaging.contains($0) }
         },
+        pinningEnabled: { [keptAppStore] in keptAppStore.pinningEnabled },
         inventoryLog: inventoryLog
     )
     let drawerOrderStore = DrawerOrderStore()
@@ -110,6 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var scrollReverserSettingSubscription: AnyCancellable?
     /// Lives for the whole process: the guide windows need the appearance too, so it is never
     /// cancelled with the taskbar's subscriptions.
+    private var pinningSubscription: AnyCancellable?
     private var appearanceSubscription: AnyCancellable?
     private let permissionService = PermissionService()
     private var installLocation: AppInstallLocation = .other
@@ -178,6 +181,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // It stays ahead of the three launch branches (relocation guide, permission guide, normal
         // start) so each one's first window opens in the right appearance. `@Published` emits the
         // current value on subscription, which is what applies it at launch.
+        pinningSubscription = settingsStore.$dockPinningEnabled
+            .sink { [keptAppStore, messagingStore, pinnedFolderStore] enabled in
+                keptAppStore.setPinningEnabled(enabled)
+                messagingStore.setPinningEnabled(enabled)
+                pinnedFolderStore.setPinningEnabled(enabled)
+            }
         appearanceSubscription = settingsStore.$appearanceMode
             .sink { NSApp.appearance = $0.nsAppearance }
 
@@ -656,6 +665,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 文件夹 chip / 中转格右键的「添加固定文件夹…」入口。
     /// accessory app 必须先 activate，否则 NSOpenPanel 不上前台。
     func presentAddPinnedFolderPanel() {
+        guard settingsStore.dockPinningEnabled else { return }
         NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true

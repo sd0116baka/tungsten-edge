@@ -19,7 +19,8 @@ extension LauncherMembershipItem {
         isMessaging: Bool,
         controller: AppMembershipController
     ) -> [LauncherMembershipItem] {
-        AppMembershipMenuPlan.items(
+        guard controller.pinningEnabled else { return [] }
+        return AppMembershipMenuPlan.items(
             surface: surface,
             isFinder: FinderTaskbarPolicy.isFinder(bundleID),
             isKept: isKept,

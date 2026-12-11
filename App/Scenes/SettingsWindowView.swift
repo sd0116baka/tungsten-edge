@@ -129,6 +129,7 @@ struct SettingsWindowContent: View {
                     // Headers as `Text`: Scripts/check_localization.py scans `Text(` literals,
                     // not `Section(`.
                     Section {
+                        dockPinningToggle.toggleStyle(.switch)
                         frontWindowBarToggle
                             .toggleStyle(.switch)
                     } header: {
@@ -176,6 +177,16 @@ struct SettingsWindowContent: View {
                 }
                 settingsSection("Taskbar") {
                     settingsGroup {
+                        groupRow {
+                            Text("Enable Dock pinning")
+                        } control: {
+                            dockPinningToggle
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                                .labelsHidden()
+                                .accessibilityLabel(Text("Enable Dock pinning"))
+                        }
+                        Divider().opacity(0.5)
                         groupRow {
                             Text("Mark the active window with a bar")
                         } control: {
@@ -696,6 +707,13 @@ struct SettingsWindowContent: View {
             "Reverse mouse scroll direction",
             isOn: binding(get: { store.scrollReverserEnabled }, set: store.setScrollReverserEnabled)
         )
+    }
+
+    private var dockPinningToggle: some View {
+        Toggle("Enable Dock pinning", isOn: binding(
+            get: { store.dockPinningEnabled }, set: store.setDockPinningEnabled
+        ))
+        .accessibilityIdentifier("dockPinningEnabled")
     }
 
     private var frontWindowBarToggle: some View {

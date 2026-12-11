@@ -17,7 +17,7 @@ struct ShelfChip: View {
     let isHovered: Bool
     let onTap: () -> Void
     let onClear: () -> Void
-    let onAddFolder: () -> Void
+    let onAddFolder: (() -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
     private var theme: DockThemeTokens { .resolved(for: colorScheme) }
@@ -106,7 +106,9 @@ struct ShelfChip: View {
             menu.addItem(ClosureMenuItem(String(localized: "Clear Shelf")) { onClear() })
         }
         menu.addItem(.separator())
-        menu.addItem(ClosureMenuItem(String(localized: "Add Folder…")) { onAddFolder() })
+        if let onAddFolder {
+            menu.addItem(ClosureMenuItem(String(localized: "Add Folder…"), handler: onAddFolder))
+        }
         return menu
     }
 }

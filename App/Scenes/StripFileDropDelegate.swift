@@ -15,6 +15,7 @@ struct StripFileDropDelegate: DropDelegate {
     /// frames live in `StripFrameBox` and the body no longer rebuilds this delegate when they move,
     /// so a value captured here would route a later drop by stale geometry (wrong folder, false
     /// trash). nil = 中转格被用户关掉（不是「帧还没量到」，后者仍传 `.zero`）。
+    let pinningEnabled: Bool
     let shelfFrame: () -> CGRect?
     let trashFrame: () -> CGRect?
     let folderFrames: () -> [String: CGRect]
@@ -59,7 +60,7 @@ struct StripFileDropDelegate: DropDelegate {
     }
 
     private func route(_ info: DropInfo, isApplicationDrag: Bool) -> StripDropRouting.Target {
-        StripDropRouting.route(location: info.location,
+        let target = StripDropRouting.route(location: info.location,
                                isApplicationDrag: isApplicationDrag,
                                isTrashItemDrag: DragPasteboardInspector.containsOnlyTrashItems(),
                                shelfFrame: shelfFrame(),
@@ -70,6 +71,13 @@ struct StripFileDropDelegate: DropDelegate {
                                pinEdgeFraction: DragPasteboardInspector.pinsFolders()
                                    ? StripDropRouting.folderPinEdgeFraction : 0,
                                openGap: openFolderGap)
+        if !pinningEnabled {
+            switch target {
+            case .pin, .keepApp: return .none
+            default: break
+            }
+        }
+        return target
     }
 
     private func reportGhost(_ target: StripDropRouting.Target, _ info: DropInfo) {

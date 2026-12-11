@@ -47,6 +47,7 @@ final class StripOrderStore: ObservableObject {
     private let defaults: UserDefaults
     private let now: () -> Date
     private let keptIDsProvider: () -> Set<String>
+    private let pinningEnabled: () -> Bool
     private let stableKeptOrderProvider: () -> [String]
     private let inventoryLog: WindowInventoryAnomalyLog
     private var lastProjectionSample: InventoryOrderProjectionSample?
@@ -59,11 +60,13 @@ final class StripOrderStore: ObservableObject {
          now: @escaping () -> Date = Date.init,
          keptIDsProvider: @escaping () -> Set<String> = { [] },
          stableKeptOrderProvider: (() -> [String])? = nil,
+         pinningEnabled: @escaping () -> Bool = { true },
          bootTimeProvider: () -> Int = StripOrderStore.bootTimeSeconds,
          inventoryLog: WindowInventoryAnomalyLog = WindowInventoryAnomalyLog()) {
         self.defaults = defaults
         self.now = now
         self.keptIDsProvider = keptIDsProvider
+        self.pinningEnabled = pinningEnabled
         self.stableKeptOrderProvider = stableKeptOrderProvider ?? { Array(keptIDsProvider()).sorted() }
         self.inventoryLog = inventoryLog
         bootTime = bootTimeProvider()
@@ -305,6 +308,7 @@ final class StripOrderStore: ObservableObject {
     /// Reorder only the visible members in the full stable list. Hidden drawer members keep
     /// their slots, matching the drawer/messaging order-store contract.
     private func updateStableKeptOrder(from chipOrder: [String]) {
+        guard pinningEnabled() else { return }
         syncStableKeptMembership()
         let eligible = Set(stableKeptOrderProvider())
         var seen = Set<String>()
