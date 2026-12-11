@@ -23,17 +23,21 @@ enum DesktopSwipe {
         static let rawHIDPayload: UInt16 = 4205
     }
 
-    static func post(towardRight: Bool) -> Bool {
-        guard #available(macOS 27, *), CGPreflightPostEventAccess() else { return false }
+    static func post(towardRight: Bool, steps: Int) -> Bool {
+        guard #available(macOS 27, *), steps > 0, CGPreflightPostEventAccess() else { return false }
         let naturalScrolling = UserDefaults.standard.object(forKey: "com.apple.swipescrolldirection") as? Bool ?? true
-        let progress: Double = towardRight == naturalScrolling ? -1 : 1
+        // A small displacement keeps outgoing content visible until the destination is ready.
+        // End velocity commits the gesture independently of that displacement.
+        let progress: Double = towardRight == naturalScrolling ? -0.1 : 0.1
         var events: [CGEvent] = []
-        for phase in Phase.allCases {
-            guard let swipe = swipeEvent(phase: phase, progress: progress),
-                  let companion = CGEvent(source: nil) else { return false }
-            companion.setIntegerValueField(Field.eventType, value: 29)
-            events.append(swipe)
-            events.append(companion)
+        for _ in 0..<steps {
+            for phase in Phase.allCases {
+                guard let swipe = swipeEvent(phase: phase, progress: progress),
+                      let companion = CGEvent(source: nil) else { return false }
+                companion.setIntegerValueField(Field.eventType, value: 29)
+                events.append(swipe)
+                events.append(companion)
+            }
         }
         for event in events { event.post(tap: .cgSessionEventTap) }
         return true
@@ -41,7 +45,7 @@ enum DesktopSwipe {
 
     private static func swipeEvent(phase: Phase, progress: Double) -> CGEvent? {
         guard let event = CGEvent(source: nil) else { return nil }
-        let velocity = phase == .ended ? progress * 9_999 : 0
+        let velocity = phase == .ended ? copysign(9_999, progress) : 0
         let positionX = 0.1
         event.setIntegerValueField(Field.eventType, value: 30)
         event.setIntegerValueField(Field.hidType, value: 23)

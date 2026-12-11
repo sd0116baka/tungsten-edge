@@ -143,8 +143,8 @@ final class DesktopDockInventory: ObservableObject {
         activation = Task {
             defer { activation = nil }
             if await switchUsingSwipe(to: target) {
-                refresh()
                 action()
+                refresh()
                 return
             }
 
@@ -157,8 +157,8 @@ final class DesktopDockInventory: ObservableObject {
                                                    displayFrame: target.displayFrame)
             }.value
             if selected, await waitForDesktop(desktopID, attempts: 60, interval: 50_000_000) {
-                refresh()
                 action()
+                refresh()
             } else {
                 NSSound.beep()
             }
@@ -166,20 +166,17 @@ final class DesktopDockInventory: ObservableObject {
     }
 
     private func switchUsingSwipe(to target: DockDesktop) async -> Bool {
-        let initialDesktops = Self.desktops().filter { $0.displayUUID == target.displayUUID }
-        for _ in initialDesktops.indices {
-            let desktops = Self.desktops().filter { $0.displayUUID == target.displayUUID }
-            guard let current = desktops.firstIndex(where: \.isCurrent),
-                  let destination = desktops.firstIndex(where: { $0.id == target.id }) else { return false }
-            if current == destination { return true }
-            let towardRight = current < destination
-            let next = desktops[current + (towardRight ? 1 : -1)]
-            // macOS routes a Spaces swipe to the display under the pointer.
-            guard let pointer = CGEvent(source: nil)?.location, target.displayFrame.contains(pointer),
-                  DesktopSwipe.post(towardRight: towardRight),
-                  await waitForDesktop(next.id, attempts: 25, interval: 20_000_000) else { return false }
-        }
-        return false
+        let desktops = Self.desktops().filter { $0.displayUUID == target.displayUUID }
+        guard let current = desktops.firstIndex(where: \.isCurrent),
+              let destination = desktops.firstIndex(where: { $0.id == target.id }) else { return false }
+        if current == destination { return true }
+
+        // Post the entire jump before waiting. Waiting at each intermediate Space
+        // gives WindowServer time to present its wallpaper during a window click.
+        guard let pointer = CGEvent(source: nil)?.location, target.displayFrame.contains(pointer),
+              DesktopSwipe.post(towardRight: current < destination, steps: abs(destination - current))
+        else { return false }
+        return await waitForDesktop(target.id, attempts: 50, interval: 10_000_000)
     }
 
     private func waitForDesktop(_ id: Int, attempts: Int, interval: UInt64) async -> Bool {

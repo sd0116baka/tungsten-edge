@@ -49,7 +49,7 @@ if [[ -e "$destination" ]]; then
         exit 1
     fi
 
-    pid="$(ps -axo pid=,comm= | awk -v app="$destination/Contents/MacOS/macos-dock-cc-v2" 'index($0, app) { print $1; exit }')"
+    pid="$(ps -axo pid=,comm= | awk -v app="$destination/Contents/MacOS/macos-dock-cc-v2" 'index($0, app) && !found { print $1; found = 1 }')"
     if [[ -n "$pid" ]]; then
         kill -TERM "$pid"
         for attempt in {1..30}; do
