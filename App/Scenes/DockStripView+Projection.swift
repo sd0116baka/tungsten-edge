@@ -257,7 +257,7 @@ extension DockStripView {
             draggingID = nil
         } else if let payload = dragController.hiddenSlotPayload,
            payload.source == .strip,
-           liveOrderIDs.contains(payload.id) {
+           (liveOrderIDs.contains(payload.id) || payload.desktopWindow != nil) {
             draggingID = payload.id
         } else if let converted = dragController.convertedChipID,
                   liveOrderIDs.contains(converted) {

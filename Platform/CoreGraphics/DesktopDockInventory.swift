@@ -49,6 +49,7 @@ final class DesktopDockInventory: ObservableObject {
     private var refreshTimer: AnyCancellable?
     private var spaceChange: AnyCancellable?
     private var activation: Task<Void, Never>?
+    private var movingWindowIDs: Set<CGWindowID> = []
 
     private init() {
         refresh()
@@ -132,6 +133,42 @@ final class DesktopDockInventory: ObservableObject {
                                    number: desktopNumber, isCurrent: row.layout.currentSpaceID == id,
                                    isFullscreen: fullscreen)
             }
+        }
+    }
+
+    func canMove(_ window: DragPayload.DesktopWindow, to destination: Int) -> Bool {
+        guard window.sourceDesktopID != destination, !movingWindowIDs.contains(window.id),
+              snapshot.desktopID(for: window.id) == window.sourceDesktopID,
+              let origin = snapshot.desktops.first(where: { $0.id == window.sourceDesktopID }),
+              let target = snapshot.desktops.first(where: { $0.id == destination })
+        else { return false }
+        return !origin.isFullscreen && !target.isFullscreen
+    }
+
+    func move(_ window: DragPayload.DesktopWindow, to destination: Int) {
+        // WindowServer may have reassigned the window or removed the Space during the drag.
+        refresh()
+        guard canMove(window, to: destination),
+              let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, window.id) as? [[String: Any]],
+              rows.first?[kCGWindowOwnerPID as String] as? pid_t == window.pid,
+              DesktopMoveBridge.move(windowID: window.id, to: destination) else {
+            NSSound.beep()
+            return
+        }
+
+        movingWindowIDs.insert(window.id)
+        Task {
+            defer { movingWindowIDs.remove(window.id) }
+            // The move is asynchronous. Publish only confirmed membership, never a guessed slot.
+            for _ in 0..<40 {
+                try? await Task.sleep(nanoseconds: 25_000_000)
+                if WindowSpaceMembershipReader.spaceIDs(forWindowNumber: Int(window.id)) == [destination] {
+                    refresh()
+                    return
+                }
+            }
+            refresh()
+            if snapshot.desktopID(for: window.id) != destination { NSSound.beep() }
         }
     }
 
@@ -304,5 +341,31 @@ private enum MissionControlDesktopPicker {
         var value: CFTypeRef?
         AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
         return value
+    }
+}
+
+// Use WindowManager's asynchronous operation when available. Resolve its private
+// selectors at runtime so unsupported system versions can still run the Dock.
+private enum DesktopMoveBridge {
+    static func move(windowID: CGWindowID, to desktopID: Int) -> Bool {
+        let allocate = NSSelectorFromString("alloc")
+        let initialize = NSSelectorFromString("initWithWindows:spaceID:")
+        let perform = NSSelectorFromString("performWithWMBridgeDelegate")
+        guard let cls = NSClassFromString("SLSBridgedMoveWindowsToManagedSpaceOperation"),
+              let allocation = class_getClassMethod(cls, allocate),
+              let initializer = class_getInstanceMethod(cls, initialize),
+              let implementation = class_getInstanceMethod(cls, perform) else { return false }
+
+        typealias Allocate = @convention(c) (AnyClass, Selector) -> Unmanaged<AnyObject>
+        typealias Initialize = @convention(c) (AnyObject, Selector, NSArray, UInt64) -> Unmanaged<AnyObject>?
+        typealias Perform = @convention(c) (AnyObject, Selector) -> Void
+        let alloc = unsafeBitCast(method_getImplementation(allocation), to: Allocate.self)
+        let initializeOperation = unsafeBitCast(method_getImplementation(initializer), to: Initialize.self)
+        let execute = unsafeBitCast(method_getImplementation(implementation), to: Perform.self)
+        let instance = alloc(cls, allocate).takeUnretainedValue()
+        guard let operation = initializeOperation(instance, initialize, [NSNumber(value: windowID)], UInt64(desktopID))?.takeRetainedValue()
+        else { return false }
+        execute(operation, perform)
+        return true
     }
 }

@@ -386,6 +386,7 @@ struct DockStripView: View {
             updateDrawerToMessagingRelease(projection: projection)
             updateDrawerToStripConvert(projection: projection)
             updateStripBlockReorder(projection: projection)
+            updateDesktopDropTarget()
             updateLiveReorder(projection: projection)
             updateMessagingReorder(messagingIDs: projection.messagingIDs)
             updateFolderReorder()
@@ -456,6 +457,10 @@ struct DockStripView: View {
         .onAppear { reconcileLiveOrder(projection) }
         // 卡帧变了就重报落点锚点。**光靠 `globalLocation` 驱动不够**：松手之后指针不再有事件，
         // 而让位弹簧还在跑，卡槽要再过一两百毫秒才停。归位飞行的中途纠偏就靠这条。
+        .onPreferenceChange(DesktopBarFrameKey.self) { bars in
+            frames.desktopBars = bars
+            if ownsActiveDrag { updateDesktopDropTarget() }
+        }
         .onPreferenceChange(ChipFramePreferenceKey.self) { frames in
             HoverTrace.stripInput("chipFrames", surface: stripSurfaceID, changed: frames != self.frames.chipFrames)
             self.frames.chipFrames = frames
@@ -597,6 +602,19 @@ struct DockStripView: View {
     /// (excluding the dragged chip itself), and place the dragged chip on the half the finger is
     /// in. Drives the existing `stripLayoutKeys` spring so the others slide aside as the gap moves.
     /// 全帧命中（不只看 x）：手指抬向胶囊/抽屉时 y 已离开条内行，contains 不命中 → 不误改顺序（Codex 二审）。
+    private func updateDesktopDropTarget() {
+        let drag = dragController
+        guard let window = drag.draggingPayload?.desktopWindow,
+              stripRootScreenRect.contains(drag.globalLocation),
+              let point = stripPoint(from: drag.globalLocation),
+              let hit = frames.desktopBars.first(where: { $0.value.contains(point) }),
+              desktopInventory.canMove(window, to: hit.key) else {
+            drag.updateDesktopDrop(nil)
+            return
+        }
+        drag.updateDesktopDrop(hit.key)
+    }
+
     private func reorderTarget(at point: CGPoint, dragging id: String, current: [String]) {
         guard let hit = chipFrames.first(where: { kv in
             kv.key != id && kv.value.contains(point)
@@ -614,6 +632,10 @@ struct DockStripView: View {
         let dc = dragController
         guard let p = dc.draggingPayload, p.source == .strip, !dc.isOverDropZone,
               let pt = stripPoint(from: dc.globalLocation) else { return }
+        if let window = p.desktopWindow {
+            guard frames.desktopBars[window.sourceDesktopID]?.contains(pt) == true,
+                  p.item != nil else { return }
+        }
         reorderTarget(at: pt, dragging: p.id, current: projection.liveOrderIDs)
     }
 
@@ -686,7 +708,9 @@ struct DockStripView: View {
             }
         case let .keptApp(bid):
             launcherTap(bid, hasRealWindow: false)   // 保留占位只在没有真窗口时存在
-        case .pinnedFolder, .shelf, .trash, .divider, .externalDropGhost, .desktop, .desktopWindow:
+        case let .desktopWindow(window):
+            desktopInventory.activate(window: window)
+        case .pinnedFolder, .shelf, .trash, .divider, .externalDropGhost, .desktop:
             return   // 空档不可拖，也就不会有飞行中的载荷指向它
         }
     }
@@ -743,7 +767,7 @@ struct DockStripView: View {
                 return chipFrames[cid].map(stripFrameToScreen)
             }
             switch p.source {
-            case .strip:  return chipFrames[p.id].map(stripFrameToScreen)
+            case .strip:  return (chipFrames[p.id] ?? stripHoverFrames[p.id]).map(stripFrameToScreen)
             case .folder: return folderChipFrames[p.id].map(stripFrameToScreen)
             case .messaging: return messagingChipFrames[p.bundleID].map(stripFrameToScreen)
             case .drawer: return nil   // 还没转正 → 落点在抽屉里，抽屉侧自己写
@@ -783,7 +807,7 @@ struct DockStripView: View {
         let hovered = hoveredEntryID == entry.id
         let height = slot?.height ?? ChipPillMetrics.chipHeight * dockScale
         switch entry {
-        case .window, .messagingApp, .keptApp:
+        case .window, .desktopWindow, .messagingApp, .keptApp:
             let width = slot?.width ?? ChipPillMetrics.cardWidth * dockScale
             let hoverScale: CGFloat? = hoverStyle.showsQuietHoverFeedback(isHovering: hovered)
                 ? ChipPillMetrics.quietHoverScale(forCardWidth: width, scale: dockScale)
@@ -800,7 +824,7 @@ struct DockStripView: View {
                 : nil
             return DragCarrierGeometry.pickUpPose(chipHeight: height, pressedScale: nil,
                                                   hoverScale: hoverScale)
-        case .shelf, .trash, .divider, .externalDropGhost, .desktop, .desktopWindow:
+        case .shelf, .trash, .divider, .externalDropGhost, .desktop:
             return .resting
         }
     }
@@ -1036,6 +1060,44 @@ struct DockStripView: View {
         stripOrderStore.reorderBlock(ids: blockIDs, relativeTo: target.id, after: target.after)
     }
 
+    private func draggableWindow(
+        _ entry: StripEntry, projection: StripProjection, item: StripItem?,
+        bundleID: String, pid: pid_t, windowID: CGWindowID?
+    ) -> some View {
+        stripEntryView(entry, projection: projection)
+            .opacity(projection.draggingID == entry.id ? 0 : 1)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named("strip"))
+                    .onChanged { _ in
+                        prepareDragCandidate(entry, id: entry.id, slot: stripHoverFrames[entry.id], projection: projection)
+                    }
+                    .onEnded { _ in dragController.clearCandidate(payloadID: entry.id) }
+            )
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 8, coordinateSpace: .named("strip"))
+                    .onChanged { value in
+                        guard dragController.draggingPayload == nil else { return }
+                        let slot = stripHoverFrames[entry.id]
+                        let grab = slot.map {
+                            CGSize(width: $0.midX - value.startLocation.x, height: $0.midY - value.startLocation.y)
+                        } ?? .zero
+                        var payload = DragPayload(source: .strip, id: entry.id, bundleID: bundleID,
+                                                  item: item, visualKind: .stripChip,
+                                                  canExternalDrop: item.map(DragController.canStash) ?? false)
+                        if let windowID, let source = desktopInventory.snapshot.desktopID(for: windowID) {
+                            payload.desktopWindow = .init(id: windowID, pid: pid, sourceDesktopID: source)
+                        }
+                        dragController.beginDrag(payload: payload, stripSurfaceID: stripSurfaceID,
+                                                 startScreenLocation: NSEvent.mouseLocation, grabOffset: grab,
+                                                 sourceScreenRect: slot.map(stripFrameToScreen) ?? .zero,
+                                                 pose: pickUpPose(for: entry, slot: slot),
+                                                 snapshot: carrierSnapshot(for: entry, projection: projection))
+                        updateDesktopDropTarget()
+                    }
+                    .onEnded { _ in dragController.endDrag() }
+            )
+    }
+
     /// Wraps a chip with in-app drag-reorder for the **live zone only** (路线 A 自绘拖动).
     /// Pinned messaging chips don't participate (no gesture → can't land in that zone, 拖动分区内进行).
     ///
@@ -1049,58 +1111,16 @@ struct DockStripView: View {
     private func chipWithReorder(_ entry: StripEntry, projection: StripProjection) -> some View {
         switch entry {
         case let .window(item):
-            stripEntryView(entry, projection: projection)
-                .opacity(projection.draggingID == item.id ? 0 : 1)
-                // Frame in the shared `"strip"` space via a **background** GeometryReader — doesn't
-                // affect layout and doesn't steal clicks (an overlay with a hittable Color.clear
-                // intercepts taps — the original slice-3 bug). Feeds both the floating copy's
-                // position and the left/right-half landing decision.
-                .background(
-                    GeometryReader { geo in
-                        Color.clear.preference(key: ChipFramePreferenceKey.self,
-                                               value: [item.id: geo.frame(in: .named("strip"))])
-                    }
-                )
-                // simultaneousGesture so the chip's own onTapGesture / contextMenu stay intact.
-                // minimumDistance: 8 → a click never starts a drag (no misfire).
-                // 起拖交给 DragController（载体面板 + 监视器全程接管跟手/落点/收尾）；本手势只负责
-                // **起拖一次**（算 grabOffset，取屏幕坐标起点）。条内重排自 2026-08-19 起也由指针驱动
-                //（`updateLiveReorder`，同消息区 / 抽屉 / 转正块）：归位飞行中被重新抓住的拖动没有手势。
-                // onEnded 是监视器 mouseUp 之外的幂等兜底。
-                // **按下即预备**（`DragController.prepareCandidate`）：mouse-down 那一刻就把这张卡的位图
-                // 挂上载体图层预热纹理，起拖当轮才能「点亮 + 藏卡」同帧。松手没起拖就撤掉。
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 0, coordinateSpace: .named("strip"))
-                        .onChanged { _ in
-                            prepareDragCandidate(entry, id: item.id, slot: chipFrames[item.id], projection: projection)
-                        }
-                        .onEnded { _ in dragController.clearCandidate(payloadID: item.id) }
-                )
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 8, coordinateSpace: .named("strip"))
-                        .onChanged { value in
-                            if dragController.draggingPayload == nil {
-                                let slot = chipFrames[item.id]
-                                let grab: CGSize = slot.map {
-                                    CGSize(width: $0.midX - value.startLocation.x,
-                                           height: $0.midY - value.startLocation.y)
-                                } ?? .zero
-                                let payload = DragPayload(source: .strip, id: item.id,
-                                                          bundleID: item.bundleIdentifier ?? "",
-                                                          item: item, visualKind: .stripChip,
-                                                          canExternalDrop: DragController.canStash(item))
-                                dragController.beginDrag(payload: payload, stripSurfaceID: stripSurfaceID,
-                                                         startScreenLocation: NSEvent.mouseLocation,
-                                                         grabOffset: grab,
-                                                         sourceScreenRect: slot.map(stripFrameToScreen) ?? .zero,
-                                                         pose: pickUpPose(for: entry, slot: slot),
-                                                         snapshot: carrierSnapshot(for: entry, projection: projection))
-                            }
-                            // 条内重排**不在这里**：由 `updateLiveReorder`（指针驱动）统一做——
-                            // 归位飞行中被重新抓住的拖动没有这个手势（见 `DragController.regrabLanding`）。
-                        }
-                        .onEnded { _ in dragController.endDrag() }
-                )
+            draggableWindow(entry, projection: projection, item: item,
+                            bundleID: item.bundleIdentifier ?? "", pid: item.pid,
+                            windowID: item.isAppLevelFallback ? nil : item.cgWindowID)
+                .background(GeometryReader { geo in
+                    Color.clear.preference(key: ChipFramePreferenceKey.self,
+                                           value: [item.id: geo.frame(in: .named("strip"))])
+                })
+        case let .desktopWindow(window):
+            draggableWindow(entry, projection: projection, item: nil,
+                            bundleID: window.bundleID, pid: window.pid, windowID: window.id)
         case let .messagingApp(bid, _):
             // 消息区 chip 可拖：区内重排 + 拖进抽屉收纳（owner 2026-07-11）。帧上报进**独立**的
             // MessagingChipFramePreferenceKey（绝不混 chipFrames,同文件夹 chip 的隔离理由）。
@@ -1257,7 +1277,7 @@ struct DockStripView: View {
                     Color.clear.preference(key: TrashFramePreferenceKey.self,
                                            value: geo.frame(in: .named("strip")))
                 })
-        case .divider, .desktop, .desktopWindow:
+        case .divider, .desktop:
             stripEntryView(entry, projection: projection)
         case .externalDropGhost:
             // 让位空档：**刻意不经 `stripEntryView`**。那个函数是悬停帧的唯一上报口，
@@ -1289,7 +1309,8 @@ struct DockStripView: View {
 
     private func desktopBar(_ strip: DesktopStrip, projection: StripProjection) -> some View {
         let active = strip.desktop?.isCurrent == true
-        let dimmed = strip.desktop?.isCurrent == false
+        let targeted = ownsActiveDrag && dragController.desktopDropID != nil && dragController.desktopDropID == strip.id
+        let dimmed = strip.desktop?.isCurrent == false && !targeted
         let shape = RoundedRectangle(cornerRadius: taskbarCornerRadius, style: .continuous)
         return HStack(spacing: Style.chipSpacing * dockScale) {
             ForEach(strip.entries) { entry in
@@ -1314,6 +1335,19 @@ struct DockStripView: View {
                       style: theme.panelRimStyle(highlighted: active),
                       lineWidth: theme.panelRimLineWidth(highlighted: active),
                       usesLiquidGlass: usesLiquidGlass)
+        .background {
+            if let desktop = strip.desktop {
+                GeometryReader { geo in
+                    Color.clear.preference(key: DesktopBarFrameKey.self,
+                                           value: [desktop.id: geo.frame(in: .named("strip"))])
+                }
+            }
+        }
+        .overlay {
+            if targeted {
+                shape.strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
+            }
+        }
         .opacity(dimmed ? 0.50 : 1)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(strip.desktop?.name ?? ""))

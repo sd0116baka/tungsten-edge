@@ -83,6 +83,48 @@ final class DragControllerConversionTests: XCTestCase {
 
     // MARK: - 活动 strip 表面（多屏 ③④：多条内容相同的任务条只有一条能写回）
 
+    func testDesktopDropMovesJustTheCapturedWindowOnceAndClearsTheTarget() {
+        var card = payload(.strip, "example.windows")
+        card.desktopWindow = .init(id: 42, pid: 100, sourceDesktopID: 17)
+        var destinations: [Int] = []
+        controller.onDesktopDrop = { window, destination in
+            XCTAssertEqual(window.id, 42)
+            XCTAssertEqual(window.pid, 100)
+            XCTAssertEqual(window.sourceDesktopID, 17)
+            destinations.append(destination)
+        }
+        controller.beginDrag(payload: card, stripSurfaceID: "bar", startScreenLocation: outsideZone,
+                             grabOffset: .zero, sourceScreenRect: .zero, pose: .resting,
+                             snapshot: stubSnapshot())
+        controller.updateDesktopDrop(17)
+        XCTAssertNil(controller.desktopDropID)
+        controller.updateDesktopDrop(51)
+        XCTAssertEqual(controller.desktopDropID, 51)
+        controller.endDrag()
+        controller.endDrag()
+        XCTAssertEqual(destinations, [51])
+        XCTAssertNil(controller.desktopDropID)
+        XCTAssertNil(controller.draggingPayload)
+        XCTAssertFalse(drawer.contains(card.bundleID))
+        XCTAssertFalse(kept.contains(card.bundleID))
+    }
+
+    func testCancelledDesktopDropAndLauncherNeverMoveWindows() {
+        var card = payload(.strip, "example.windows")
+        card.desktopWindow = .init(id: 42, pid: 100, sourceDesktopID: 17)
+        controller.onDesktopDrop = { _, _ in XCTFail("Unexpected window move") }
+        controller.beginDrag(payload: card, stripSurfaceID: "bar", startScreenLocation: outsideZone,
+                             grabOffset: .zero, sourceScreenRect: .zero, pose: .resting,
+                             snapshot: stubSnapshot())
+        controller.updateDesktopDrop(51)
+        controller.cancelDrag()
+        XCTAssertNil(controller.desktopDropID)
+        begin(.strip, "example.launcher", at: outsideZone)
+        controller.updateDesktopDrop(51)
+        XCTAssertNil(controller.desktopDropID)
+        controller.endDrag()
+    }
+
     func testStripSurfaceClaimClearsOnCancelAndOnRevert() {
         begin(.strip, "com.example.a", at: outsideZone, surface: "strip-A")
         XCTAssertEqual(controller.activeStripSurfaceID, "strip-A")

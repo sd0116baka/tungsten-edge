@@ -3,6 +3,14 @@ import OSLog
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct DesktopBarFrameKey: PreferenceKey {
+    static var defaultValue: [Int: CGRect] = [:]
+
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
 /// 悬停命中帧（`StripEntry.id` → "strip" 空间帧）。**四个区的卡全收进这一本**——它回答的是
 /// 「指针压在谁身上」，那本来就不分区。同样独立于其余三本：那三本各自喂重排 / 弹窗锚点 /
 /// 释放判定，语义不同，合并会互相污染（评审 P1 的老教训）。
@@ -65,6 +73,7 @@ struct TrashFramePreferenceKey: PreferenceKey {
 /// as `DockStripView.hoveredAnchor` only when the hovered card's screen frame actually moves.
 @MainActor
 final class StripFrameBox {
+    var desktopBars: [Int: CGRect] = [:]
     /// Live chip frames by id in the `"strip"` space — the drag-reorder hit-test and landing input.
     var chipFrames: [String: CGRect] = [:]
     /// Hover hit frames for every zone's cards (`StripEntry.id` → frame): "who is under the pointer".

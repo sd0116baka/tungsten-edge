@@ -34,6 +34,13 @@ enum DragVisualKind { case stripChip, drawerIcon, folderChip, keptAppIcon, messa
 /// 只有 bundleID、没有 `StripItem`，故 `item` 可空，主键统一用 `bundleID`。`id` 给来源面板自己
 /// 排序用（strip = chip 身份令牌 `item.id`，drawer = bundleID），免得来源面板从载荷里猜。
 struct DragPayload {
+    struct DesktopWindow {
+        let id: CGWindowID
+        let pid: pid_t
+        let sourceDesktopID: Int
+    }
+    var desktopWindow: DesktopWindow? = nil
+
     let source: DragSource
     let id: String          // strip = item.id（chip token）；drawer = bundleID
     let bundleID: String
@@ -85,6 +92,15 @@ final class DragController: ObservableObject {
     /// 它已接管，见 `DockStripView.updateCrossStripHover`）→ 窗口卡：窗口搬到那条所在的屏；没窗口的
     /// 兜底卡 / 保留占位：那个 app 的「无窗口图标住哪块屏」改成那块屏。编排层接到 `AppRuntime.handleCrossStripDrop`。
     var onCrossStripDrop: ((DragPayload, String) -> Void)?
+    var onDesktopDrop: ((DragPayload.DesktopWindow, Int) -> Void)?
+    @Published private(set) var desktopDropID: Int?
+
+    func updateDesktopDrop(_ id: Int?) {
+        let window = draggingPayload?.desktopWindow
+        let eligible = window != nil && id != window?.sourceDesktopID && !isOverDropZone && conversion == nil
+        let next = eligible ? id : nil
+        if desktopDropID != next { desktopDropID = next }
+    }
 
     private(set) var grabOffset: CGSize = .zero
     private(set) var carrierScreenFrame: CGRect = .zero
@@ -1249,6 +1265,13 @@ final class DragController: ObservableObject {
             carrierClickSubject.send(p)
             return
         }
+        if let destination = desktopDropID, let window = p.desktopWindow,
+           !isOverDropZone, conversion == nil, let onDesktopDrop {
+            // A successful move has no return flight to the old desktop's slot.
+            teardown(landing: nil)
+            onDesktopDrop(window, destination)
+            return
+        }
         let external = isOverDropZone
         let converted = isConvertedToStrip
         let convertedBid = convertedDrawerBundleID
@@ -1438,6 +1461,7 @@ final class DragController: ObservableObject {
     private func teardown(landing flight: Landing?) {
         let spanStart = HoverTrace.now(); defer { HoverTrace.span("teardown", since: spanStart) }
         let released = draggingPayload
+        updateDesktopDrop(nil)
         conversion = nil                  // 落定路径：清转换态不回滚（commit）
         convertedRepresentative = nil
         // **转正那张卡的空槽要撑到落地**，与条内拖动同口径（那边由 `hiddenSlotPayload` 撑着整段飞行）。

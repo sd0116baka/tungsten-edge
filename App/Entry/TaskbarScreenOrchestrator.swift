@@ -470,6 +470,9 @@ final class TaskbarScreenOrchestrator: NSObject, WindowLiftAvoidanceHost {
             guard let host = self?.overlaySpaceHost else { return }
             _ = host.pin(windowNumbers: numbers)
         }
+        dragController.onDesktopDrop = { window, destination in
+            DesktopDockInventory.shared.move(window, to: destination)
+        }
         dragController.onCrossStripDrop = { [runtime] payload, displayUUID in
             runtime.handleCrossStripDrop(payload: payload, toDisplayUUID: displayUUID)
         }
