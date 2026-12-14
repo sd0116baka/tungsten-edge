@@ -30,14 +30,18 @@ struct DesktopDockWindow: Hashable {
 }
 
 struct DesktopDockSnapshot: Equatable {
+    struct Membership: Equatable {
+        let pid: pid_t
+        let desktopID: Int
+    }
+
     var desktops: [DockDesktop] = []
-    var membershipByWindow: [CGWindowID: [Int]] = [:]
+    var membershipByWindow: [CGWindowID: Membership] = [:]
     var windows: [DesktopDockWindow] = []
 
     func desktopID(for windowID: CGWindowID?) -> Int? {
-        guard let windowID, let memberships = membershipByWindow[windowID],
-              memberships.count == 1 else { return nil }
-        return memberships.first
+        guard let windowID else { return nil }
+        return membershipByWindow[windowID]?.desktopID
     }
 }
 
@@ -62,11 +66,12 @@ final class DesktopDockInventory: ObservableObject {
             .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refresh() }
     }
 
-    private func refresh() {
+    @discardableResult
+    private func refresh() -> Bool {
         let desktops = Self.desktops()
         guard !desktops.isEmpty,
               let inventory = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
-                as? [[String: Any]] else { return }
+                as? [[String: Any]] else { return false }
         var apps: [pid_t: NSRunningApplication] = [:]
         for app in NSWorkspace.shared.runningApplications {
             let pid = app.processIdentifier
@@ -85,12 +90,14 @@ final class DesktopDockInventory: ObservableObject {
                   let memberships = WindowSpaceMembershipReader.spaceIDs(forWindowNumber: Int(id))
             else { continue }
             let spaces = memberships.filter(desktopIDs.contains)
-            guard !spaces.isEmpty else { continue }
-            next.membershipByWindow[id] = spaces
+            guard spaces.count == 1, let desktopID = spaces.first else { continue }
+            // A minimized window may be missing from a single-window lookup. Keep
+            // its owner from the same all-windows capture as its Space membership.
+            next.membershipByWindow[id] = .init(pid: pid, desktopID: desktopID)
 
             // The tracker supplies AX-backed windows whenever available. WindowServer fills in the
             // standard windows macOS hides from AX while they are on another desktop.
-            guard layer == 0, app.activationPolicy == .regular, spaces.count == 1,
+            guard layer == 0, app.activationPolicy == .regular,
                   let dictionary = info[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: dictionary),
                   bounds.width >= 120, bounds.height >= 80,
@@ -110,6 +117,7 @@ final class DesktopDockInventory: ObservableObject {
         // The WindowServer delivers its list in z-order, which changes whenever a window is raised.
         next.windows.sort { $0.id < $1.id }
         if snapshot != next { snapshot = next }
+        return true
     }
 
     static func desktops() -> [DockDesktop] {
@@ -138,7 +146,8 @@ final class DesktopDockInventory: ObservableObject {
 
     func canMove(_ window: DragPayload.DesktopWindow, to destination: Int) -> Bool {
         guard window.sourceDesktopID != destination, !movingWindowIDs.contains(window.id),
-              snapshot.desktopID(for: window.id) == window.sourceDesktopID,
+              let membership = snapshot.membershipByWindow[window.id],
+              membership.pid == window.pid, membership.desktopID == window.sourceDesktopID,
               let origin = snapshot.desktops.first(where: { $0.id == window.sourceDesktopID }),
               let target = snapshot.desktops.first(where: { $0.id == destination })
         else { return false }
@@ -147,10 +156,7 @@ final class DesktopDockInventory: ObservableObject {
 
     func move(_ window: DragPayload.DesktopWindow, to destination: Int) {
         // WindowServer may have reassigned the window or removed the Space during the drag.
-        refresh()
-        guard canMove(window, to: destination),
-              let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, window.id) as? [[String: Any]],
-              rows.first?[kCGWindowOwnerPID as String] as? pid_t == window.pid,
+        guard refresh(), canMove(window, to: destination),
               DesktopMoveBridge.move(windowID: window.id, to: destination) else {
             NSSound.beep()
             return
@@ -163,12 +169,14 @@ final class DesktopDockInventory: ObservableObject {
             for _ in 0..<40 {
                 try? await Task.sleep(nanoseconds: 25_000_000)
                 if WindowSpaceMembershipReader.spaceIDs(forWindowNumber: Int(window.id)) == [destination] {
-                    refresh()
-                    return
+                    break
                 }
             }
-            refresh()
-            if snapshot.desktopID(for: window.id) != destination { NSSound.beep() }
+            guard refresh(), let membership = snapshot.membershipByWindow[window.id],
+                  membership.pid == window.pid, membership.desktopID == destination else {
+                NSSound.beep()
+                return
+            }
         }
     }
 
