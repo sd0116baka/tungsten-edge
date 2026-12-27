@@ -454,7 +454,7 @@ enum AppIconResolver {
 
     private static var cache: [String: CachedIcon] = [:]
     private static var lastKnownPaths: [String: String] = [:]
-    @MainActor private static let bitmaps = IconBitmapCache()
+    @MainActor private static let bitmaps = IconBitmapCache(minimumArtworkPoints: 128)
     private static let logger = Logger(subsystem: "com.caye.macosdockcc.v2", category: "AppIconResolver")
     private static var activationObserver: NSObjectProtocol?
     private static let freshnessChecker = AppIconFreshnessChecker(

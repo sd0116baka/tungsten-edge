@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// Which stored rendition feeds a chip's exact-pixel bitmap, and the stand-in used mid-drag.
@@ -47,6 +48,44 @@ final class IconRenditionChoiceTests: XCTestCase {
         XCTAssertEqual(chosen(points: 18, scale: 2), Rendition(points: 18, pixels: 36))
         // 24pt on 1x: the 24pt@2x rendition, not the 32pt one.
         XCTAssertEqual(chosen(points: 24, scale: 1), Rendition(points: 24, pixels: 48))
+    }
+
+    func testAppIconsPreferDetailedArtworkAtCompactSizesWithoutUpscaling() {
+        for scale: CGFloat in [1, 2] {
+            let expected = Rendition(points: 128, pixels: Int(128 * scale))
+            let index = IconRenditionChoice.sourceIndex(in: appIcon, points: 28, displayScale: scale,
+                                                        minimumArtworkPoints: 128)
+            XCTAssertEqual(index.map { appIcon[$0] }, expected)
+        }
+    }
+
+    func testDetailedArtworkPolicyFallsBackToBestAvailableCustomIcon() {
+        let small = [Rendition(points: 24, pixels: 48), Rendition(points: 32, pixels: 64)]
+        let index = IconRenditionChoice.sourceIndex(in: small, points: 28, displayScale: 2,
+                                                    minimumArtworkPoints: 128)
+        XCTAssertEqual(index.map { small[$0] }, small[1])
+    }
+
+    @MainActor
+    func testCacheSeparatesOneXAndTwoXEvenWhenPhysicalPixelCountMatches() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 256, height: 256,
+                                               bitsPerComponent: 8, bytesPerRow: 0,
+                                               space: CGColorSpaceCreateDeviceRGB(),
+                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let source = NSImage(cgImage: try XCTUnwrap(context.makeImage()), size: NSSize(width: 128, height: 128))
+        let cache = IconBitmapCache(minimumArtworkPoints: 128)
+        let one = cache.image(name: "test", points: 56, displayScale: 1, appearance: nil,
+                              allowsRendering: true) { source }
+        let two = cache.image(name: "test", points: 28, displayScale: 2, appearance: nil,
+                              allowsRendering: false) { source }
+        XCTAssertFalse(one === two)
+        XCTAssertEqual(one.size.width, 56)
+        XCTAssertEqual(two.size.width, 28)
+        XCTAssertEqual(one.representations.first?.pixelsWide, 56)
+        XCTAssertEqual(two.representations.first?.pixelsWide, 56)
+        let warm = cache.image(name: "test", points: 28, displayScale: 2, appearance: nil,
+                               allowsRendering: false) { XCTFail("Unexpected cache miss"); return source }
+        XCTAssertTrue(warm === two)
     }
 
     func testNothingCoversFallsBackToTheLargestRendition() {

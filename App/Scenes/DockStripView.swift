@@ -56,6 +56,8 @@ struct DockStripView: View {
 
     /// 浅 / 深色两套视觉数值（见 `DockThemeTokens`）。深色列是冻结的历史值，调观感只动浅色列。
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.isPanelHeightResizing) private var isPanelHeightResizing
     private var theme: DockThemeTokens { .resolved(for: colorScheme) }
 
     /// 文件夹 chip 点击 → 弹窗 toggle（path + chip 可视矩形·屏幕坐标）。PanelCoordinator 注入。
@@ -1301,8 +1303,11 @@ struct DockStripView: View {
     }
 
     private func desktopWindowIcon(_ window: DesktopDockWindow, size: CGFloat) -> some View {
-        Image(nsImage: AppIconResolver.icon(for: window.bundleID))
+        Image(nsImage: AppIconResolver.icon(for: window.bundleID, points: size,
+                                             displayScale: displayScale, colorScheme: colorScheme,
+                                             allowsRendering: !isPanelHeightResizing))
             .resizable()
+            .aspectRatio(contentMode: .fit)
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }

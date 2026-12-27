@@ -28,16 +28,22 @@ enum IconRenditionChoice {
     /// among those the one drawn for the same display scale, else the most pixels. A rendition
     /// must also cover the target in pixels so the result is never an upscale. Nothing covers →
     /// the largest rendition. `nil` only for an empty list.
-    static func sourceIndex(in renditions: [Rendition], points: CGFloat, displayScale: CGFloat) -> Int? {
+    static func sourceIndex(in renditions: [Rendition], points: CGFloat, displayScale: CGFloat,
+                            minimumArtworkPoints: CGFloat = 0) -> Int? {
         guard !renditions.isEmpty else { return nil }
         let targetPixels = pixels(points: points, displayScale: displayScale)
         let covering = renditions.indices.filter {
             renditions[$0].points >= points && renditions[$0].pixels >= targetPixels
         }
-        guard let smallestPoints = covering.map({ renditions[$0].points }).min() else {
+        // Small IconServices artwork can look pre-softened even at native pixels. For app
+        // icons prefer a larger artwork family when present; preserve the covering fallback
+        // for custom icons with only small bitmaps, and the old native-artwork policy for Trash.
+        let detailed = covering.filter { renditions[$0].points >= minimumArtworkPoints }
+        let candidates = detailed.isEmpty ? covering : detailed
+        guard let smallestPoints = candidates.map({ renditions[$0].points }).min() else {
             return renditions.indices.max { renditions[$0].pixels < renditions[$1].pixels }
         }
-        let atThatSize = covering.filter { renditions[$0].points == smallestPoints }
+        let atThatSize = candidates.filter { renditions[$0].points == smallestPoints }
         let sameScale = atThatSize.filter { abs(renditions[$0].scale - displayScale) < 0.01 }
         let pool = sameScale.isEmpty ? atThatSize : sameScale
         return pool.max { renditions[$0].pixels < renditions[$1].pixels }

@@ -13,10 +13,12 @@ import AppKit
 enum IconBitmapRenderer {
     /// `appearance` selects the rendition family (the Trash is always the light one); `nil`
     /// draws in the current appearance.
-    static func render(_ source: NSImage, points: CGFloat, displayScale: CGFloat, appearance: NSAppearance?) -> NSImage? {
+    static func render(_ source: NSImage, points: CGFloat, displayScale: CGFloat, appearance: NSAppearance?,
+                       minimumArtworkPoints: CGFloat = 0) -> NSImage? {
         let reps = source.representations
         let renditions = reps.map { IconRenditionChoice.Rendition(points: $0.size.width, pixels: $0.pixelsWide) }
-        guard let index = IconRenditionChoice.sourceIndex(in: renditions, points: points, displayScale: displayScale) else {
+        guard let index = IconRenditionChoice.sourceIndex(in: renditions, points: points, displayScale: displayScale,
+                                                          minimumArtworkPoints: minimumArtworkPoints) else {
             return nil
         }
         let rep = reps[index]
@@ -56,21 +58,32 @@ enum IconBitmapRenderer {
 /// Main-thread only (SwiftUI body / bitmap snapshot).
 @MainActor
 final class IconBitmapCache {
-    private struct Key: Hashable {
+    private struct Family: Hashable {
         let name: String
-        let pixels: Int
         let appearance: String
+        let displayScale: CGFloat
     }
 
+    private struct Key: Hashable {
+        let family: Family
+        let pixels: Int
+    }
+
+    private let minimumArtworkPoints: CGFloat
     private var bitmaps: [Key: NSImage] = [:]
-    /// Rendered pixel sizes per icon, for the stand-in lookup while rendering is paused.
-    private var renderedSizes: [String: [Int]] = [:]
+    /// Stand-ins must belong to the same display scale: identical pixels can represent different
+    /// logical sizes and distinct artwork on Retina and non-Retina displays.
+    private var renderedSizes: [Family: [Int]] = [:]
+
+    init(minimumArtworkPoints: CGFloat = 0) {
+        self.minimumArtworkPoints = minimumArtworkPoints
+    }
 
     func removeAll(name: String) {
-        let keys = bitmaps.keys.filter { $0.name == name }
+        let keys = bitmaps.keys.filter { $0.family.name == name }
         for key in keys {
             bitmaps.removeValue(forKey: key)
-            renderedSizes.removeValue(forKey: key.name + "|" + key.appearance)
+            renderedSizes.removeValue(forKey: key.family)
         }
     }
 
@@ -81,16 +94,17 @@ final class IconBitmapCache {
                allowsRendering: Bool, source: () -> NSImage) -> NSImage {
         let appearanceName = appearance?.name.rawValue ?? ""
         let pixels = IconRenditionChoice.pixels(points: points, displayScale: displayScale)
-        let key = Key(name: name, pixels: pixels, appearance: appearanceName)
+        let family = Family(name: name, appearance: appearanceName, displayScale: displayScale)
+        let key = Key(family: family, pixels: pixels)
         if let cached = bitmaps[key] { return cached }
-        let sizesKey = name + "|" + appearanceName
         if !allowsRendering,
-           let standIn = IconRenditionChoice.standInPixels(rendered: renderedSizes[sizesKey] ?? [], target: pixels),
-           let cached = bitmaps[Key(name: name, pixels: standIn, appearance: appearanceName)] {
+           let standIn = IconRenditionChoice.standInPixels(rendered: renderedSizes[family] ?? [], target: pixels),
+           let cached = bitmaps[Key(family: family, pixels: standIn)] {
             return cached
         }
         let original = source()
-        guard let rendered = IconBitmapRenderer.render(original, points: points, displayScale: displayScale, appearance: appearance) else {
+        guard let rendered = IconBitmapRenderer.render(original, points: points, displayScale: displayScale, appearance: appearance,
+                                                       minimumArtworkPoints: minimumArtworkPoints) else {
             return original
         }
         if bitmaps.count >= 256 {   // growth guard only; a session sees a few sizes per icon
@@ -98,7 +112,7 @@ final class IconBitmapCache {
             renderedSizes.removeAll()
         }
         bitmaps[key] = rendered
-        renderedSizes[sizesKey, default: []].append(pixels)
+        renderedSizes[family, default: []].append(pixels)
         return rendered
     }
 }
